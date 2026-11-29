@@ -923,7 +923,7 @@ function App() {
       if (settingsData.app?.userName) setUserName(settingsData.app.userName)
       if (typeof settingsData.whisper?.gpu_enabled === 'boolean') setWhisperGpuEnabled(settingsData.whisper.gpu_enabled)
       if (settingsData.whisper?.model && ['tiny', 'base', 'small'].includes(settingsData.whisper.model)) setWhisperModelChoice(settingsData.whisper.model)
-      if (!settingsData.app?.onboardingComplete) setShowOnboarding(true)
+      if (!settingsRouteError && !settingsData.app?.onboardingComplete) setShowOnboarding(true)
       const selectedProvider = settingsData.nanobot?.provider || provider
       setApiBase(settingsData.providers?.[selectedProvider]?.apiBase || '')
     } catch (error) {
