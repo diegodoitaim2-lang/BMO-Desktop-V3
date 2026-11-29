@@ -2124,7 +2124,12 @@ def ask_nanobot(message: str, language: str = "pt-BR", session_id: str | None = 
         if reply:
             log_event("nanobot_runtime_used", session=session_id, elapsed_seconds=elapsed, reply_len=len(reply))
             return reply
-        raise RuntimeError('O motor nao retornou uma resposta valida. Consulte o estado do provedor.')
+        detail = "O motor nao retornou uma resposta valida."
+        log_event("nanobot_runtime_failed", error=detail, session=session_id)
+        fallback_blocked(detail, session_id)
+        if language == "en":
+            return "My circuits received no response from Nanobot. Check the provider status and try again."
+        return "Meus circuitos ficaram sem resposta do Nanobot. Verifique o estado do provedor e tente novamente."
     except Exception as e:
         detail = str(e)
         log_event("nanobot_runtime_failed", error=detail, session=session_id)
