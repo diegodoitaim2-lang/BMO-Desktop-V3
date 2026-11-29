@@ -1,5 +1,5 @@
 import { CameraControl } from './CameraControl'
-import { type ChangeEvent, useEffect, useRef, useState } from 'react'
+import { type ChangeEvent, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { memo } from 'react'
 
 import {
@@ -695,6 +695,17 @@ function App() {
   const wakeEvent = useRef<number | undefined>(undefined)
   const [continuousOn, setContinuousOn] = useState(false)
   useEffect(() => () => { continuous.current = false }, [])
+  const startWakeConversation = useEffectEvent(() => {
+    if (!microphoneLock.current && !chatSendingRef.current) void handleVoiceChat()
+  })
+  const wakeId = system.wakeword?.eventId
+  const wakeEnabled = system.wakeword?.enabled
+  useEffect(() => {
+    if (wakeId === undefined) return
+    const previous = wakeEvent.current
+    wakeEvent.current = wakeId
+    if (wakeEnabled && previous !== undefined && wakeId > previous) startWakeConversation()
+  }, [wakeId, wakeEnabled])
   const [microphoneBusy, setMicrophoneBusy] = useState(false)
   const [microphoneResult, setMicrophoneResult] = useState('')
   const startupSoundPlayedRef = useRef(false)
@@ -850,13 +861,7 @@ function App() {
       const settingsRouteError = routeErrors.find((error) => error.startsWith('/api/settings:'))
       setSettingsLoadError(settingsRouteError ? 'Não foi possível carregar os provedores do Nanobot. Tente novamente.' : '')
       setSettings(settingsData)
-      if (!systemData.busy) {
-        setSystem(systemData)
-        const id = systemData.wakeword?.eventId
-        const previous = wakeEvent.current
-        wakeEvent.current = id
-        if (id !== undefined && previous !== undefined && id > previous && systemData.wakeword?.enabled && !microphoneLock.current && !chatSendingRef.current) void handleVoiceChat()
-      }
+      if (!systemData.busy) setSystem(systemData)
       setMemories(memoryData.items || [])
       const loadedHistory = historyData.sessions || []
       setHistory(loadedHistory)
