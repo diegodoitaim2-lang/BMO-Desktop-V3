@@ -86,6 +86,7 @@ type WhisperSettings = {
   gpuCapable?: boolean
   gpuBackends?: Array<{ file: string; label: string }>
   runtimeMessage?: string
+  lastDevice?: string
   lastMode?: string
   lastError?: string
 }
@@ -2258,6 +2259,7 @@ function App() {
     }
 
     if (activePanel === 'Configuracoes') {
+      const whisperStatus = system.whisperConfig ?? settings.whisper
       const selectedWhisperModel = settings.whisper?.models?.find((item) => item.id === whisperModelChoice)
       return (
         <div className="panel-grid">
@@ -2335,7 +2337,7 @@ function App() {
               </select>
             </label>
             <p>
-              Ativar GPU acelera o reconhecimento de voz e reduz o uso do processador. Funciona com GPU AMD, NVIDIA e Intel.
+              Esta opção solicita a GPU. O último modo e o dispositivo mostram como o Whisper concluiu a transcrição.
             </p>
             <div className="settings-summary">
               <p>
@@ -2348,7 +2350,11 @@ function App() {
               </p>
               <p>
                 <strong>Ultimo modo</strong>
-                <span>{settings.whisper?.lastMode || system.whisperConfig?.lastMode || 'ainda nao testado'}</span>
+                <span>{whisperStatus?.lastMode || 'ainda nao testado'}</span>
+              </p>
+              <p>
+                <strong>Último dispositivo</strong>
+                <span>{whisperStatus?.lastDevice || 'ainda nao testado'}</span>
               </p>
               <p>
                 <strong>Runtime</strong>
