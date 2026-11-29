@@ -495,7 +495,8 @@ async function _fetchWithRetry(path: string, options: RequestInit, retries: numb
       }
       const headers = new Headers(options.headers)
       headers.set('X-BMO-Token', tokenHeaders['X-BMO-Token'])
-      const response = await fetch(`http://127.0.0.1:8787${path}`, { ...options, headers, signal: controller.signal })
+      const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal
+      const response = await fetch(`http://127.0.0.1:8787${path}`, { ...options, headers, signal })
       if (response.status === 401) {
         _bmoTokenCache = ''
         _bmoTokenPromise = null
@@ -528,9 +529,9 @@ async function getJson<T>(path: string): Promise<T> {
   return data as T
 }
 
-async function postJson<T>(path: string, payload: unknown): Promise<T> {
+async function postJson<T>(path: string, payload: unknown, signal?: AbortSignal): Promise<T> {
   const response = await _fetchWithRetry(path, {
-    method: 'POST',
+    method: 'POST', signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   })
@@ -715,9 +716,9 @@ function App() {
     { role: 'bmo', text: 'Ola! Eu sou o BMO. Como posso te ajudar hoje?' },
   ])
   const [faceFrameIndex, setFaceFrameIndex] = useState(0)
-  /* Estados para sincronizacao boca-audio */
-  const [bocaAudioDurationMs, setBocaAudioDurationMs] = useState(0)
-  const [bocaAudioStarted, setBocaAudioStarted] = useState(0)
+  const speechController = useRef<AbortController | null>(null)
+  const [speechPending, setSpeechPending] = useState(false)
+  useEffect(() => () => speechController.current?.abort(), [])
   const ui = uiText[language]
   const statusLabels = ui.statusByState
   const panelTitle = (panel: Panel) => ui.nav[panel] || panel
@@ -784,26 +785,6 @@ function App() {
     if (faceFrames.length <= 1) {
       return
     }
-    if (bmoState === 'speaking' && bocaAudioDurationMs > 0) {
-      // Sincronizado com duracao real do audio
-      // Cada ciclo de frames = faceFrames.length * frameDelay
-      const framesPerCycle = faceFrames.length
-      // Queremos que a animacao complete ~2 ciclos durante o audio
-      const cycles = 2
-      const totalFrames = framesPerCycle * cycles
-      const frameDelay = Math.max(40, Math.floor(bocaAudioDurationMs / totalFrames))
-      const startedAt = bocaAudioStarted || Date.now()
-      const timer = window.setInterval(() => {
-        setFaceFrameIndex((frame) => {
-          const elapsed = Date.now() - startedAt
-          if (elapsed >= bocaAudioDurationMs) {
-            return 0 // volta ao frame inicial
-          }
-          return (frame + 1) % framesPerCycle
-        })
-      }, frameDelay)
-      return () => window.clearInterval(timer)
-    }
     const delay = faceFrameDelayByState[bmoState] ?? 500
     const timer = window.setInterval(() => {
       setFaceFrameIndex((frame) => {
@@ -811,7 +792,7 @@ function App() {
       })
     }, delay)
     return () => window.clearInterval(timer)
-  }, [bmoState, faceFrames.length, bocaAudioDurationMs, bocaAudioStarted])
+  }, [bmoState, faceFrames.length])
 
   function markExistingFinishedSubagentsSeen(items: SubagentItem[]) {
     let changed = false
@@ -1026,62 +1007,53 @@ function App() {
     }
   }
 
-  async function speak(reply: string): Promise<number> {
-    // Retorna duracao estimada em ms, 0 se falhou/desabilitado
-    if (!voiceEnabled) return 0
-    setStateWithStatus('speaking')
+  async function speak(reply: string) {
+    if (!voiceEnabled || speechController.current) return
     const controller = new AbortController()
-    const timer = window.setTimeout(() => controller.abort(), 240000)
+    speechController.current = controller
+    setSpeechPending(true)
     activeFetchControllers.add(controller)
-    let durationMs = 0
+    const timer = window.setTimeout(() => controller.abort(), 240000)
     try {
-      await new Promise((resolve) => window.requestAnimationFrame(resolve))
-      // Divide texto longo em chunks para evitar timeout e sobrecarga do TTS
-      const MAX_CHUNK_LENGTH = 800
-      if (reply.length <= MAX_CHUNK_LENGTH) {
-        const result = await postJson<{ ok: boolean; durationMs?: number }>('/api/speak', { text: reply, voice: voiceModel })
-        if (result.durationMs) {
-          durationMs = result.durationMs
-          _syncBoca(durationMs)
-          await new Promise(resolve => window.setTimeout(resolve, durationMs))
-        }
-      } else {
-        const chunks: string[] = []
-        for (let i = 0; i < reply.length; i += MAX_CHUNK_LENGTH) {
-          const chunk = reply.slice(i, i + MAX_CHUNK_LENGTH)
-          const breakAt = Math.max(chunk.lastIndexOf('\n'), chunk.lastIndexOf('. '), chunk.lastIndexOf('! '), chunk.lastIndexOf('? '))
-          if (breakAt > 0 && i + breakAt < reply.length) {
-            chunks.push(reply.slice(i, i + breakAt + 1))
-            i += breakAt - MAX_CHUNK_LENGTH
-          } else {
-            chunks.push(chunk)
-          }
-        }
-        for (const chunk of chunks) {
-          if (controller.signal.aborted) break
-          const result = await postJson<{ ok: boolean; durationMs?: number }>('/api/speak', { text: chunk, voice: voiceModel })
-          if (result.durationMs) {
-            durationMs += result.durationMs
-            _syncBoca(result.durationMs)
-            await new Promise(resolve => window.setTimeout(resolve, result.durationMs))
-          }
+      let remaining = reply
+      while (remaining && !controller.signal.aborted) {
+        const part = remaining.slice(0, 800)
+        const boundary = Math.max(part.lastIndexOf('\n'), part.lastIndexOf('. '), part.lastIndexOf('! '), part.lastIndexOf('? '))
+        const end = remaining.length > 800 && boundary > 0 ? boundary + 1 : part.length
+        const result = await postJson<{ wavBase64: string }>('/api/speak', {
+          text: remaining.slice(0, end), voice: voiceModel, returnAudio: true,
+        }, controller.signal)
+        remaining = remaining.slice(end)
+        if (controller.signal.aborted) break
+        if (!result.wavBase64) throw new Error('O áudio da voz não foi recebido.')
+        const audio = new Audio('data:audio/wav;base64,' + result.wavBase64)
+        let finish: () => void
+        const stop = () => { audio.pause(); finish() }
+        try {
+          await new Promise<void>((resolve, reject) => {
+            finish = resolve
+            audio.onplaying = () => setStateWithStatus('speaking')
+            audio.onwaiting = () => setStateWithStatus('idle')
+            audio.onended = () => resolve()
+            audio.onerror = () => reject(new Error('Falha ao reproduzir a voz.'))
+            controller.signal.addEventListener('abort', stop, { once: true })
+            audio.play().catch(reject)
+          })
+        } finally {
+          controller.signal.removeEventListener('abort', stop)
+          audio.onplaying = audio.onwaiting = audio.onended = audio.onerror = null
+          audio.pause()
+          setStateWithStatus('idle')
         }
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'A voz falhou agora.'
-      setLastError(message)
+      if (!controller.signal.aborted) setLastError(error instanceof Error ? error.message : 'A voz falhou agora.')
     } finally {
       activeFetchControllers.delete(controller)
       window.clearTimeout(timer)
-      _syncBoca(0) // Garante que animacao para mesmo se o promise terminar
-      setStateWithStatus('idle')
+      speechController.current = null
+      setSpeechPending(false)
     }
-    return durationMs
-  }
-
-  function _syncBoca(durationMs: number) {
-    setBocaAudioDurationMs(durationMs)
-    setBocaAudioStarted(durationMs > 0 ? Date.now() : 0)
   }
 
   async function handleCommand(command: string): Promise<boolean> {
@@ -1677,7 +1649,8 @@ function App() {
               <button className="send-button" aria-label="Enviar mensagem" onClick={() => void handleSend()}>
                 <Send size={21} />
               </button>
-              {bmoState === 'thinking' && <button aria-label="Interromper conversa" onClick={() => {
+              {(bmoState === 'thinking' || speechPending) && <button aria-label="Interromper conversa" onClick={() => {
+                if (speechController.current) { speechController.current.abort(); return }
                 userStoppedRef.current = true
                 abortActiveFetches()
                 void featureRequest({ action: 'session.stop', sessionId: activeSessionId }).catch(error => setLastError(String(error)))
