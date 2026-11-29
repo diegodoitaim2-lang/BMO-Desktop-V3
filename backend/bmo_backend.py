@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import tempfile
 import time
 import traceback
 import unicodedata
@@ -2200,7 +2201,7 @@ def provider_test_result(payload: dict[str, Any] | None = None) -> dict[str, Any
         return {"ok": False, "message": str(error)}
 
 
-def speak_text(text: str, voice: str = "") -> dict[str, Any]:
+def speak_text(text: str, voice: str = "", *, return_audio: bool = False) -> dict[str, Any]:
     speech = text_for_speech(text)
     if not speech:
         raise RuntimeError("Texto vazio para falar.")
@@ -2210,12 +2211,13 @@ def speak_text(text: str, voice: str = "") -> dict[str, Any]:
     if not PIPER_EXE.exists() or not selected.exists():
         raise RuntimeError("Piper ou modelo de voz nao encontrado.")
     VOICE_DIR.mkdir(parents=True, exist_ok=True)
+    if return_audio:
+        with tempfile.TemporaryDirectory(dir=VOICE_DIR) as folder:
+            wav_path = Path(folder) / "speech.wav"
+            synthesize_speech(speech, selected, wav_path)
+            return {"ok": True, "wavBase64": base64.b64encode(wav_path.read_bytes()).decode("ascii")}
     wav_path = VOICE_DIR / "bmo_reply.wav"
-    startupinfo, creationflags = windows_process_options()
-    t0 = time.perf_counter()
-    command = [str(PIPER_EXE), "--model", str(selected), "--output_file", str(wav_path), "--espeak_data", str(PIPER_ESPEAK), "--quiet"]
-    subprocess.run(command, input=speech, text=True, encoding="utf-8", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, startupinfo=startupinfo, creationflags=creationflags, timeout=300)
-    piper_ms = round((time.perf_counter() - t0) * 1000)
+    piper_ms = synthesize_speech(speech, selected, wav_path)
     audio_bytes = wav_path.stat().st_size
     # Duração estimada do áudio em ms (WAV 16-bit mono 22050Hz)
     audio_duration_ms = round((audio_bytes - 44) / (22050 * 2) * 1000) if audio_bytes > 44 else 0
@@ -2224,6 +2226,14 @@ def speak_text(text: str, voice: str = "") -> dict[str, Any]:
         winsound.PlaySound(str(wav_path), winsound.SND_FILENAME | winsound.SND_ASYNC)
     log_event("speak_completed", piper_ms=piper_ms, audio_bytes=audio_bytes, audio_duration_ms=audio_duration_ms, voice=selected.name)
     return {"ok": True, "audio": str(wav_path), "voice": selected.name, "durationMs": audio_duration_ms, "piperMs": piper_ms}
+
+
+def synthesize_speech(speech: str, selected: Path, wav_path: Path) -> int:
+    startupinfo, creationflags = windows_process_options()
+    t0 = time.perf_counter()
+    command = [str(PIPER_EXE), "--model", str(selected), "--output_file", str(wav_path), "--espeak_data", str(PIPER_ESPEAK), "--quiet"]
+    subprocess.run(command, input=speech, text=True, encoding="utf-8", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, startupinfo=startupinfo, creationflags=creationflags, timeout=300)
+    return round((time.perf_counter() - t0) * 1000)
 
 
 def select_ui_sound(kind: str, language: str = "pt-BR") -> Path | None:
@@ -3249,7 +3259,8 @@ class BmoHandler(BaseHTTPRequestHandler):
             elif path == "/api/service/restart":
                 self.restart_service()
             elif path == "/api/speak":
-                self.send_json(speak_text(str(payload.get("text") or ""), str(payload.get("voice") or "")))
+                self.send_json(speak_text(str(payload.get("text") or ""), str(payload.get("voice") or ""),
+                                          return_audio=payload.get("returnAudio") is True))
             elif path == "/api/listen/stop":
                 _listen_cancel.set()
                 self.send_json({"ok": True})
