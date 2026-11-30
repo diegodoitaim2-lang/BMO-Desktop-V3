@@ -43,8 +43,8 @@ if errorlevel 1 (
     set "missing=1"
 )
 if defined missing exit /b 1
-python -m pip --disable-pip-version-check install --dry-run --no-index --no-cache-dir --only-binary=:all: -r requirements-backend.txt
-if errorlevel 1 exit /b 1
+REM Dependencies were installed by the CI setup step; validate the installed
+REM environment without requiring a populated local package cache.
 python -m pip check
 if errorlevel 1 exit /b 1
 
