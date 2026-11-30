@@ -1,5 +1,6 @@
 {
-  "name": "bmo",
+  "name": "bmo-desktop-v3",
+  "productName": "BMO Desktop V3",
   "private": true,
   "version": "1.0.0",
   "description": "BMO desktop AI assistant",
@@ -37,8 +38,8 @@
     "vite": "^8.0.12"
   },
   "build": {
-    "appId": "com.bmo.desktop",
-    "productName": "BMO",
+    "appId": "com.bmo.desktop.v3",
+    "productName": "BMO Desktop V3",
     "directories": {
       "output": "electron-release"
     },
@@ -127,10 +128,11 @@
     "nsis": {
       "oneClick": false,
       "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
+      "allowToChangeInstallationDirectory": false,
+      "deleteAppDataOnUninstall": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "BMO",
+      "shortcutName": "BMO Desktop V3",
       "include": "build-support/electron-installer.nsh"
     },
     "afterPack": "build-support/after-pack.cjs"

@@ -90,7 +90,7 @@ def initialize_runtime() -> bool:
             
             # Descobrir paths como o bmo_backend faz
             root = _find_root()
-            app_data = Path(os.environ.get("BMO_HOME", str(Path.home() / ".bmo")))
+            app_data = Path(os.environ.get("BMO_HOME", str(Path.home() / ".bmo-v3")))
             # Priorizar a configuracao persistida pelo usuario, quando existir.
             runtime_config = app_data / "config" / "nanobot_runtime_config.json"
             saved_config = app_data / "config" / "nanobot_config.json"

@@ -68,8 +68,7 @@ def app_root() -> Path:
 ROOT = app_root()
 APP_CONFIG = ROOT / "config" / "app_config.json"
 NANOBOT_CONFIG = ROOT / "config" / "nanobot_config.json"
-LEGACY_APP_DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or (ROOT / "data")) / "BMO"
-BMO_HOME = Path(os.environ.get("BMO_HOME") or (Path.home() / ".bmo"))
+BMO_HOME = Path(os.environ.get("BMO_HOME") or (Path.home() / ".bmo-v3"))
 os.environ.setdefault("BMO_HOME", str(BMO_HOME))
 APP_DATA_DIR = BMO_HOME
 CONFIG_DIR = APP_DATA_DIR / "config"
@@ -415,8 +414,6 @@ def _ensure_nanobot_workspace_files() -> None:
 
 
 def ensure_bmo_home_layout() -> None:
-    if not APP_DATA_DIR.exists() and LEGACY_APP_DATA_DIR.exists():
-        shutil.copytree(LEGACY_APP_DATA_DIR, APP_DATA_DIR, dirs_exist_ok=True)
     for path in (
         MEMORY_DIR,
         HISTORY_DIR,
@@ -438,13 +435,6 @@ def ensure_bmo_home_layout() -> None:
     copy_if_missing(APP_DATA_DIR / "reminders.json", REMINDERS_FILE)
     copy_if_missing(APP_DATA_DIR / "subagents.json", SUBAGENTS_FILE)
     copy_if_missing(APP_DATA_DIR / "tasks.json", TASKS_FILE)
-    copy_if_missing(LEGACY_APP_DATA_DIR / "config" / "app_config.json", RUNTIME_APP_CONFIG)
-    copy_if_missing(LEGACY_APP_DATA_DIR / "config" / "nanobot_config.json", RUNTIME_CONFIG)
-    copy_if_missing(LEGACY_APP_DATA_DIR / "config" / "nanobot_runtime_config.json", NANOBOT_RUNTIME_CONFIG)
-    if not (CONFIG_DIR / "secrets.dpapi").exists():
-        copy_if_missing(LEGACY_APP_DATA_DIR / "config" / "secrets.env", CONFIG_DIR / "secrets.env")
-    copy_if_missing(LEGACY_APP_DATA_DIR / "voice", VOICE_DIR)
-    copy_if_missing(LEGACY_APP_DATA_DIR / "workspace", RUNTIME_WORKSPACE)
     ensure_soul_file(SOUL_MD)
     copy_if_missing(ROOT / "nanobot" / "templates" / "USER.md", USER_MD)
     ensure_soul_file(WORKSPACE_SOUL_MD)

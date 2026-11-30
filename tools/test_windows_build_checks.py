@@ -26,7 +26,7 @@ class BuildChecks(unittest.TestCase):
         self.installer = self.root/'electron-release/BMO-v1.0.0-x64-setup.exe'
         self.app = self.root/'electron-release/win-unpacked'
         executable(self.installer, 0x14c)
-        executable(self.app/'BMO.exe', 0x8664)
+        executable(self.app/'BMO Desktop V3.exe', 0x8664)
         executable(self.app/'resources/bmo_backend/bmo_backend.exe', 0x8664)
         resources = self.app/'resources'
         for relative in ('app.asar', 'wakeword.onnx', 'piper/pt_BR-faber-medium.onnx',

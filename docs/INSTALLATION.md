@@ -17,20 +17,15 @@ Guia passo a passo para instalar o BMO no Windows.
 
 ### Passo 1: Baixar
 
-Acesse a página de releases e baixe `BMO Setup.exe`.
+Para validar este candidato, use o instalador gerado a partir da revisão V3 com a identidade `com.bmo.desktop.v3`. A release antiga `bmo-build-23` tem outro desinstalador. Use-a somente na VM descartável do ensaio de coexistência descrito abaixo.
 
 ### Passo 2: Executar
 
-1. Dê dois cliques no `BMO Setup.exe`
-2. Se o Windows SmartScreen alertar, clique em **"Executar assim mesmo"**
-3. Escolha o idioma da instalação
-4. Aceite os termos
-5. Escolha a pasta de instalação (padrão: `C:\Program Files\BMO`)
-6. Clique em **Instalar**
+Abra o setup V3 verificado e confirme que o nome exibido é **BMO Desktop V3**. Prossiga com a instalação no diretório próprio do candidato.
 
 ### Passo 3: Iniciar
 
-- Um atalho do BMO será criado na Área de Trabalho
+- Um atalho **BMO Desktop V3** será criado na Área de Trabalho
 - Dê dois cliques para abrir
 - O BMO iniciará automaticamente o backend Python e abrirá a interface
 
@@ -100,8 +95,11 @@ O BMO pode funcionar sem chave de API usando:
 
 ## Desinstalação
 
-1. Abra **Configurações do Windows** → **Aplicativos**
-2. Busque por "BMO"
-3. Clique em **Desinstalar**
+Em **Configurações do Windows → Aplicativos**, selecione a entrada exata **BMO Desktop V3**. A desinstalação padrão do V3 preserva o perfil Electron em `%APPDATA%\BMO Desktop V3` e os dados do backend em `%USERPROFILE%\.bmo-v3`, ou no caminho explícito de `BMO_HOME`. O V3 inicia com perfil separado. O desinstalador antigo, inclusive o do build 23, pode apagar `%LOCALAPPDATA%\BMO`.
 
-> ⚠️ A desinstalação remove apenas os arquivos do programa. Dados do usuário (config, memória) permanecem em `%APPDATA%\bmo`.
+### Verificação em VM Windows descartável
+
+1. Use uma conta de teste em uma VM com snapshot e somente dados fictícios. Instale o build 23 nessa VM, encerre o app pela bandeja e crie um arquivo marcador em cada perfil antigo: `%LOCALAPPDATA%\BMO`, `%USERPROFILE%\.bmo` e `%APPDATA%\BMO`. Registre conteúdo, destinos dos atalhos, entrada de inicialização e caminho do desinstalador antigo.
+2. No checkout do candidato, use `build_vm.bat` e `python tools/check_windows_build.py`. Execute o setup verificado de `electron-release` com o diretório padrão. Confira duas entradas distintas em Aplicativos e dois atalhos com destinos distintos. Abra somente o V3, altere uma preferência e confira os arquivos nos dois perfis V3. Teste ligar e desligar o início automático e compare o valor legado em `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+3. Encerre o V3, coloque um marcador nos dois perfis V3 e instale um segundo candidato com versão superior e o mesmo appId V3. Verifique novamente os cinco marcadores, as entradas e os atalhos. O atalho V3 deve abrir a versão atualizada.
+4. Encerre o V3 e remova apenas **BMO Desktop V3** por Aplicativos. Confirme os cinco marcadores, a remoção do atalho e registro de instalação V3, e a preservação do executável, atalho, registro e início automático antigos. Restaure o snapshot para encerrar o ensaio. As versões compartilham portas locais e devem ser abertas uma por vez.
