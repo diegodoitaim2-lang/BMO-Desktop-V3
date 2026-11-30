@@ -662,6 +662,7 @@ function App() {
   }, [activePanel, provider])
   const [refreshing, setRefreshing] = useState(false)
   const [lastError, setLastError] = useState('')
+  const [settingsLoadError, setSettingsLoadError] = useState('')
   const [logs, setLogs] = useState<LogsState>({ lines: [] })
   const [booting, setBooting] = useState(true)
   const [showOnboarding, setShowOnboarding] = useState(false)
@@ -846,6 +847,8 @@ function App() {
         loadRoute<{ items: WorkspaceItem[]; path: string }>('/api/workspace', { items: workspaceItems, path: workspacePath }),
       ])
       if (!mountedRef.current) return
+      const settingsRouteError = routeErrors.find((error) => error.startsWith('/api/settings:'))
+      setSettingsLoadError(settingsRouteError ? 'Não foi possível carregar os provedores do Nanobot. Tente novamente.' : '')
       setSettings(settingsData)
       if (!systemData.busy) {
         setSystem(systemData)
@@ -899,20 +902,22 @@ function App() {
       }
       setTasks(tasksData.items || [])
       setLastError(routeErrors.length ? `Alguns paineis nao puderam ser atualizados. ${routeErrors.join(' | ')}` : '')
-      if (settingsData.nanobot?.provider) setProvider(settingsData.nanobot.provider)
-      if (settingsData.nanobot?.model) {
-        setModel(settingsData.nanobot.model)
-        setCustomModel(settingsData.nanobot.model)
+      if (!settingsRouteError) {
+        if (settingsData.nanobot?.provider) setProvider(settingsData.nanobot.provider)
+        if (settingsData.nanobot?.model) {
+          setModel(settingsData.nanobot.model)
+          setCustomModel(settingsData.nanobot.model)
+        }
+        if (typeof settingsData.nanobot?.temperature === 'number') setTemperature(settingsData.nanobot.temperature)
+        if (typeof settingsData.nanobot?.maxTokens === 'number') setMaxTokens(settingsData.nanobot.maxTokens)
+        if (typeof settingsData.nanobot?.contextWindowTokens === 'number') setContextWindowTokens(settingsData.nanobot.contextWindowTokens)
+        if (settingsData.nanobot?.reasoningEffort) setReasoningEffort(settingsData.nanobot.reasoningEffort)
+        if (settingsData.app?.voice?.model) setVoiceModel(settingsData.app.voice.model)
+        if (typeof settingsData.app?.voice?.enabled === 'boolean') setVoiceEnabled(settingsData.app.voice.enabled)
+        if (settingsData.app?.language) setLanguage(settingsData.app.language)
+        if (typeof settingsData.app?.startWithWindows === 'boolean') setStartWithWindows(settingsData.app.startWithWindows)
+        if (settingsData.app?.hotkey) setHotkey(settingsData.app.hotkey)
       }
-      if (typeof settingsData.nanobot?.temperature === 'number') setTemperature(settingsData.nanobot.temperature)
-      if (typeof settingsData.nanobot?.maxTokens === 'number') setMaxTokens(settingsData.nanobot.maxTokens)
-      if (typeof settingsData.nanobot?.contextWindowTokens === 'number') setContextWindowTokens(settingsData.nanobot.contextWindowTokens)
-      if (settingsData.nanobot?.reasoningEffort) setReasoningEffort(settingsData.nanobot.reasoningEffort)
-      if (settingsData.app?.voice?.model) setVoiceModel(settingsData.app.voice.model)
-      if (typeof settingsData.app?.voice?.enabled === 'boolean') setVoiceEnabled(settingsData.app.voice.enabled)
-      if (settingsData.app?.language) setLanguage(settingsData.app.language)
-      if (typeof settingsData.app?.startWithWindows === 'boolean') setStartWithWindows(settingsData.app.startWithWindows)
-      if (settingsData.app?.hotkey) setHotkey(settingsData.app.hotkey)
       if (typeof settingsData.app?.chatFontScale === 'number') setChatFontScale(settingsData.app.chatFontScale)
       if (settingsData.app?.theme && ['cartoon', 'dark', 'soft', 'led', 'bmo-face', 'treehouse', 'night-forest'].includes(settingsData.app.theme)) setTheme(settingsData.app.theme)
       if (settingsData.app?.userName) setUserName(settingsData.app.userName)
@@ -1683,14 +1688,21 @@ function App() {
       const providerInfo = settings.providers?.[provider]
       const localProvider = Boolean(providerInfo?.local)
       const providerOptions = Object.keys(settings.providers || {})
-      if (!providerOptions.includes(provider)) providerOptions.push(provider)
+      const providersReady = !settingsLoadError && providerOptions.length > 0
       const busy = savingProvider || testingProvider
       return (
         <div className="panel-grid">
           <section className="config-card wide">
             <h2>Provedores</h2>
             <p>Salvar guarda a configuração neste PC. Testar conexão faz uma solicitação ao provedor selecionado.</p>
-            {!providerInfo?.hasKey && provider === 'openrouter' && (
+            {settingsLoadError && (
+              <div className="connection-result error" role="alert">
+                <AlertCircle size={18} />
+                <span>{settingsLoadError}</span>
+                <button disabled={refreshing} onClick={() => void refreshAll()}>Tentar novamente</button>
+              </div>
+            )}
+            {!settingsLoadError && !providerInfo?.hasKey && provider === 'openrouter' && (
               <div className="first-api-guide">
                 <strong>Primeira vez com o BMO?</strong>
                 <p>Crie uma chave gratuita no OpenRouter, cole aqui embaixo e clique em Salvar provedor. Eu cuido do resto.</p>
@@ -1702,7 +1714,7 @@ function App() {
                 Provedor ativo
                 <select
                   value={provider}
-                  disabled={busy}
+                  disabled={busy || !providersReady}
                   onChange={(event) => {
                     const next = event.target.value
                     setProviderTest(null)
@@ -1724,7 +1736,7 @@ function App() {
                   type="password"
                   autoComplete="off"
                   spellCheck={false}
-                  disabled={busy || providerInfo?.oauth}
+                  disabled={busy || !providersReady || providerInfo?.oauth}
                   value={apiKey}
                   placeholder={localProvider ? 'Provedor local sem chave' : providerInfo?.maskedKey || 'cole a chave aqui'}
                   onChange={(event) => setApiKey(event.target.value)}
@@ -1732,21 +1744,21 @@ function App() {
               </label>
               <label>
                 API base / endpoint custom
-                <input disabled={busy} value={apiBase} placeholder={providerInfo?.endpointHint || 'https://api.exemplo.com/v1'} onChange={(event) => setApiBase(event.target.value)} />
+                <input disabled={busy || !providersReady} value={apiBase} placeholder={providerInfo?.endpointHint || 'https://api.exemplo.com/v1'} onChange={(event) => setApiBase(event.target.value)} />
               </label>
             </div>
             <div className="button-row">
-              <button disabled={busy} onClick={() => void saveProviderSettings()}>
+              <button disabled={busy || !providersReady} onClick={() => void saveProviderSettings()}>
                 <Save size={16} /> Salvar provedor
               </button>
-              {providerInfo?.oauth && <button disabled={busy} onClick={async () => {
+              {providerInfo?.oauth && <button disabled={busy || !providersReady} onClick={async () => {
                 try { setProviderTest(await postJson<{ok:boolean; message:string}>('/api/provider/login', {provider})) }
                 catch { setProviderTest({ok:false,message:'Falha ao iniciar a autorização.'}) }
               }}>Entrar com minha conta</button>}
-              <button disabled={busy} onClick={() => void testProvider()}>
+              <button disabled={busy || !providersReady} onClick={() => void testProvider()}>
                 <RefreshCw size={16} className={testingProvider ? 'spin' : ''} /> {testingProvider ? 'Testando...' : 'Testar conexao'}
               </button>
-              <StatusPill ok={providerInfo?.hasKey || localProvider} label={providerInfo?.hasKey ? `Chave salva para ${provider}` : localProvider ? `${provider} local` : `Nenhuma chave salva para ${provider}`} />
+              {providersReady && <StatusPill ok={providerInfo?.hasKey || localProvider} label={providerInfo?.hasKey ? `Chave salva para ${provider}` : localProvider ? `${provider} local` : `Nenhuma chave salva para ${provider}`} />}
             </div>
             {providerTest && (
               <div className={providerTest.ok ? 'connection-result ok' : 'connection-result error'}>
