@@ -1,6 +1,8 @@
-"""Fail the release build when required models contain only Git LFS pointers."""
+"""Check required Windows assets and the exact SHA-256 of runtime models."""
 from pathlib import Path
 import sys
+
+from download_runtime_models import MODELS, digest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -12,30 +14,32 @@ def usable(path: Path) -> bool:
         return not stream.read(128).startswith(b'version https://git-lfs.github.com/spec/v1')
 
 
+REQUIRED_FILES = (
+    'build-support/icon.ico',
+    'build-support/electron-installer.nsh',
+    'build-support/redist/vc_redist.x64.exe',
+    'runtime/piper/piper/piper.exe',
+    'runtime/piper/pt_BR-faber-medium.onnx.json',
+    'runtime/whisper.cpp/systems-go-16k.wav',
+    'runtime/whisper.cpp/Vulkan/whisper-cli.exe',
+    'runtime/whisper.cpp/Vulkan/whisper.dll',
+    'runtime/whisper.cpp/Vulkan/ggml.dll',
+    'runtime/whisper.cpp/Vulkan/ggml-base.dll',
+    'runtime/whisper.cpp/Vulkan/ggml-cpu.dll',
+    'runtime/whisper.cpp/Vulkan/ggml-vulkan.dll',
+    'runtime/whisper.cpp/Win32/Release/whisper-cli.exe',
+    'runtime/whisper.cpp/Win32/Release/whisper-cli-cpu.exe',
+)
+
+
 def main() -> int:
-    required = [ROOT / 'build-support/icon.ico',
-                ROOT / 'build-support/electron-installer.nsh',
-                ROOT / 'build-support/redist/vc_redist.x64.exe',
-                ROOT / 'runtime/wakeword.onnx',
-                ROOT / 'runtime/wakeword-assets/melspectrogram.onnx',
-                ROOT / 'runtime/wakeword-assets/embedding_model.onnx',
-                ROOT / 'runtime/piper/piper/piper.exe',
-                ROOT / 'runtime/piper/pt_BR-faber-medium.onnx',
-                ROOT / 'runtime/piper/pt_BR-faber-medium.onnx.json',
-                ROOT / 'runtime/whisper.cpp/systems-go-16k.wav',
-                ROOT / 'runtime/whisper.cpp/models/ggml-tiny.bin',
-                ROOT / 'runtime/whisper.cpp/Vulkan/whisper-cli.exe',
-                ROOT / 'runtime/whisper.cpp/Vulkan/whisper.dll',
-                ROOT / 'runtime/whisper.cpp/Vulkan/ggml.dll',
-                ROOT / 'runtime/whisper.cpp/Vulkan/ggml-base.dll',
-                ROOT / 'runtime/whisper.cpp/Vulkan/ggml-cpu.dll',
-                ROOT / 'runtime/whisper.cpp/Vulkan/ggml-vulkan.dll',
-                ROOT / 'runtime/whisper.cpp/Win32/Release/whisper-cli.exe',
-                ROOT / 'runtime/whisper.cpp/Win32/Release/whisper-cli-cpu.exe',
-                ROOT / 'runtime/whisper.cpp/models/ggml-base.bin']
-    missing = [str(path.relative_to(ROOT)) for path in required if not usable(path)]
+    missing = [name for name in REQUIRED_FILES if not usable(ROOT / name)]
+    for relative, _, checksum in MODELS:
+        path = ROOT / relative
+        if not usable(path) or digest(path) != checksum:
+            missing.append(relative)
     if missing:
-        print('BLOQUEADO: insumos ausentes, vazios ou representados por ponteiros Git LFS:')
+        print('BLOQUEADO: insumos ausentes, vazios, com SHA-256 incorreto ou representados por ponteiros Git LFS:')
         print('\n'.join(missing))
         return 1
     print('Arquivos obrigatorios presentes. Execucao e qualidade de voz ainda exigem Windows.')

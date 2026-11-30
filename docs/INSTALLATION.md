@@ -97,6 +97,19 @@ O BMO pode funcionar sem chave de API usando:
 
 Em **Configurações do Windows → Aplicativos**, selecione a entrada exata **BMO Desktop V3**. A desinstalação padrão do V3 preserva o perfil Electron em `%APPDATA%\BMO Desktop V3` e os dados do backend em `%USERPROFILE%\.bmo-v3`, ou no caminho explícito de `BMO_HOME`. O V3 inicia com perfil separado. O desinstalador antigo, inclusive o do build 23, pode apagar `%LOCALAPPDATA%\BMO`.
 
+### Preparar os insumos do candidato
+
+Na raiz do checkout, disponibilize uma cópia local autorizada de `runtime/wakeword.onnx` (SHA-256 `2b359120c5facbc7cfe58e87812cb7c303b697f3360cb99d3cd6f9a5e1dd64b9`). É possível usar cópias locais dos outros modelos nos caminhos de `tools/download_runtime_models.py`. Para um checkout sem transferência automática do Git LFS, defina `GIT_LFS_SKIP_SMUDGE=1` antes do checkout.
+
+```bat
+python tools\download_runtime_models.py
+if errorlevel 1 exit /b 1
+python tools\check_windows_assets.py
+if errorlevel 1 exit /b 1
+```
+
+O recuperador conserva arquivos que já correspondem ao hash e só substitui o destino depois de verificar o download. Os dois comandos precisam sair com código zero antes do build. Para o candidato privado, a chamada de empacotamento em `build_vm.bat` é `node_modules\.bin\electron-builder.cmd --win nsis --x64 --publish never`. Ela dispensa token de publicação.
+
 ### Verificação em VM Windows descartável
 
 1. Use uma conta de teste em uma VM com snapshot e somente dados fictícios. Instale o build 23 nessa VM, encerre o app pela bandeja e crie um arquivo marcador em cada perfil antigo: `%LOCALAPPDATA%\BMO`, `%USERPROFILE%\.bmo` e `%APPDATA%\BMO`. Registre conteúdo, destinos dos atalhos, entrada de inicialização e caminho do desinstalador antigo.

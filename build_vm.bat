@@ -179,7 +179,7 @@ if exist "electron-release\BMO-v*-x64-setup.exe" (
     echo ERRO: Nao foi possivel remover instalador anterior.
     exit /b 1
 )
-call node_modules\.bin\electron-builder.cmd --win nsis --x64
+call node_modules\.bin\electron-builder.cmd --win nsis --x64 --publish never
 if errorlevel 1 (
     echo ERRO: electron-builder falhou
     exit /b 1
