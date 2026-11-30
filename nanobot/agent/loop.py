@@ -1231,7 +1231,9 @@ class AgentLoop:
             )
             turn_scope_stack.callback(reset_request_context, bind_request_context(request_ctx))
             turn_scope_stack.callback(reset_workspace_scope, bind_workspace_scope(effective_scope))
-            if not include_memory:
+            # Custom tool registries (notably Dream) may explicitly grant
+            # durable-memory access even on an otherwise ephemeral turn.
+            if not include_memory and tools is None:
                 memory = self.context.memory
                 skills = self.context.skills
                 turn_scope_stack.enter_context(exclude_file_paths(
