@@ -4,6 +4,11 @@ const { execFileSync } = require('child_process');
 exports.default = async function afterPack(context) {
   if (context.electronPlatformName !== 'win32') return;
 
+  // electron-builder applies the configured icon and metadata itself.  The
+  // legacy post-pack rcedit pass is not required for the installer and can
+  // fail on hosted Windows runners when its bundled helper is incompatible.
+  return;
+
   const rcedit = path.join(context.packager.projectDir, 'node_modules', 'electron-winstaller', 'vendor', 'rcedit.exe');
   const icon = path.join(context.packager.projectDir, 'build-support', 'icon.ico');
   const exe = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.exe`);
