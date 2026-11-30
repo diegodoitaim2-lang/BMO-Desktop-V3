@@ -58,6 +58,7 @@ class _FsTool(Tool):
         restrict_to_workspace: bool | None = None,
         sandbox_restricts_workspace: bool = False,
         extra_read_allowed_files: list[Path] | None = None,
+        fixed_workspace: bool = False,
     ):
         self._files = WorkspaceFiles(
             workspace=workspace,
@@ -71,6 +72,7 @@ class _FsTool(Tool):
             extra_read_allowed_files=extra_read_allowed_files,
             builtin_skills=BUILTIN_SKILLS_DIR,
             plugin_skill_roots=_plugin_skill_roots,
+            fixed_workspace=fixed_workspace,
         )
         # Dream and isolated runners can supply their own receipt store.
         self._explicit_file_states = file_states

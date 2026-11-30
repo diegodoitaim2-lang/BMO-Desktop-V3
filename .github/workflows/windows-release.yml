@@ -64,6 +64,8 @@ jobs:
         shell: pwsh
         env:
           PYTHONPATH: ${{ github.workspace }}
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: utf-8
         run: |
           New-Item -ItemType Directory -Force test-results/recovery | Out-Null
           $ErrorActionPreference = 'Continue'

@@ -498,6 +498,7 @@ class WorkspaceFiles:
         *,
         builtin_skills: Path,
         plugin_skill_roots: Callable[[Path, Path], Iterable[Path]],
+        fixed_workspace: bool = False,
     ) -> None:
         self._workspace = workspace
         self._allowed_dir = allowed_dir
@@ -511,6 +512,7 @@ class WorkspaceFiles:
         self._sandbox_restricted = sandbox_restricts_workspace
         self._builtin_skills = builtin_skills
         self._plugin_skill_roots = plugin_skill_roots
+        self._fixed_workspace = fixed_workspace
 
     @property
     def display_workspace(self) -> Path | None:
@@ -527,6 +529,8 @@ class WorkspaceFiles:
         return self._allowed_dir
 
     def _roots(self) -> tuple[Path | None, Path | None]:
+        if self._fixed_workspace:
+            return self._workspace, self._allowed_dir
         access = current_tool_workspace(
             self._workspace,
             restrict_to_workspace=self._restricted,

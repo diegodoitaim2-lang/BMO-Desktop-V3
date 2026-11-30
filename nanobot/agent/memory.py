@@ -564,6 +564,7 @@ class MemoryStore:
             allowed_dir=workspace,
             extra_read_allowed_dirs=extra_read,
             file_states=file_states,
+            fixed_workspace=True,
         ))
         tools.register(EditFileTool(
             workspace=workspace,
@@ -571,6 +572,7 @@ class MemoryStore:
             extra_write_allowed_dirs=[self.wiki_dir],
             extra_write_allowed_files=editable_files,
             file_states=file_states,
+            fixed_workspace=True,
         ))
         tools.register(ApplyPatchTool(
             workspace=workspace,
@@ -578,6 +580,7 @@ class MemoryStore:
             extra_write_allowed_dirs=[self.wiki_dir],
             extra_write_allowed_files=editable_files,
             file_states=file_states,
+            fixed_workspace=True,
         ))
         tools.register(WriteFileTool(
             workspace=workspace,
@@ -585,6 +588,7 @@ class MemoryStore:
             extra_write_allowed_dirs=[self.wiki_dir],
             extra_write_allowed_files=editable_files,
             file_states=file_states,
+            fixed_workspace=True,
         ))
         return tools
 
