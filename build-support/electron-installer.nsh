@@ -6,6 +6,7 @@
 !macroend
 
 !macro customUnInstall
-  DetailPrint "Removing BMO user data..."
-  RMDir /r "$LOCALAPPDATA\BMO"
+  ${ifNot} ${isUpdated}
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "com.bmo.desktop.v3"
+  ${endIf}
 !macroend

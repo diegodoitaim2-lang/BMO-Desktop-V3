@@ -8,7 +8,7 @@ backend = os.path.join(root, 'backend')
 sys.path.insert(0, root)
 sys.path.insert(0, backend)
 
-os.environ.setdefault('BMO_HOME', os.path.join(os.path.expanduser('~'), '.bmo'))
+os.environ.setdefault('BMO_HOME', os.path.join(os.path.expanduser('~'), '.bmo-v3'))
 
 from bmo_backend import main
 main()

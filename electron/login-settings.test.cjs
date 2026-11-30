@@ -7,12 +7,12 @@ test('Windows startup follows the saved preference and avoids repeated writes', 
   const writes = [];
   const app = { getLoginItemSettings: () => ({ openAtLogin: enabled }),
     setLoginItemSettings: value => { writes.push(value); enabled = value.openAtLogin; } };
-  const options = { platform: 'win32', packaged: true, executable: 'C:\\BMO\\BMO.exe', enabled: true };
+  const options = { platform: 'win32', packaged: true, executable: 'C:\\BMO Desktop V3\\BMO Desktop V3.exe', enabled: true };
   assert.equal(applyLoginSettings(app, options), true);
   applyLoginSettings(app, options);
   assert.equal(writes.length, 1);
   applyLoginSettings(app, { ...options, enabled: false });
-  assert.equal(writes.length, 2);
+  assert.deepEqual(writes.map(write => write.name), ['com.bmo.desktop.v3', 'com.bmo.desktop.v3']);
   assert.equal(enabled, false);
   assert.equal(applyLoginSettings(app, { ...options, packaged: false }), false);
   assert.equal(applyLoginSettings(app, { ...options, platform: 'linux' }), false);

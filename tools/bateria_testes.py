@@ -10,7 +10,7 @@ backend = os.path.join(root, 'backend')
 sys.path.insert(0, root)
 sys.path.insert(0, backend)
 
-os.environ['BMO_HOME'] = os.path.join(os.path.expanduser('~'), '.bmo')
+os.environ.setdefault('BMO_HOME', os.path.join(os.path.expanduser('~'), '.bmo-v3'))
 
 # Carregar API key
 secrets_path = os.path.join(os.environ['BMO_HOME'], 'config', 'secrets.env')

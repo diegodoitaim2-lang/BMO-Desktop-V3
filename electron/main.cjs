@@ -16,6 +16,7 @@ let registeredHotkey = '';
 
 const isDev = !app.isPackaged;
 const useDevServer = isDev && process.env.BMO_ELECTRON_LOAD_DIST !== '1' && process.env.BMO_USE_DEV_SERVER === '1';
+if (process.platform === 'win32') app.setAppUserModelId('com.bmo.desktop.v3');
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 app.setAppUserModelId('com.bmo.desktop');
 
@@ -49,7 +50,7 @@ function resolveResource(...segments) {
 }
 
 function localBmoConfigPath() {
-  const home = process.env.BMO_HOME || path.join(app.getPath('home'), '.bmo');
+  const home = process.env.BMO_HOME || path.join(app.getPath('home'), '.bmo-v3');
   return path.join(home, 'config', 'app_config.json');
 }
 

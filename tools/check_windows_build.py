@@ -44,7 +44,7 @@ def inspect(root):
     app = root / 'electron-release/win-unpacked'
     required = {
         installer: {0x14c, 0x8664},  # NSIS may have a 32-bit bootstrap for x64 payloads.
-        app / 'BMO.exe': {0x8664},
+        app / 'BMO Desktop V3.exe': {0x8664},
         app / 'resources/bmo_backend/bmo_backend.exe': {0x8664},
     }
     rows = []
