@@ -64,7 +64,21 @@ jobs:
         shell: pwsh
         env:
           PYTHONPATH: ${{ github.workspace }}
-        run: python -m unittest discover -s backend -p 'test_*.py'
+        run: |
+          New-Item -ItemType Directory -Force test-results/recovery | Out-Null
+          $ErrorActionPreference = 'Continue'
+          python -m unittest discover -s backend -p 'test_*.py' *> test-results/recovery/windows-backend-tests.log
+          $code = $LASTEXITCODE
+          Get-Content test-results/recovery/windows-backend-tests.log
+          exit $code
+
+      - name: Upload backend diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BMO-Windows-backend-diagnostics-${{ github.sha }}
+          path: test-results/recovery/windows-backend-tests.log
+          if-no-files-found: warn
 
       - name: Run browser regression tests
         shell: pwsh
