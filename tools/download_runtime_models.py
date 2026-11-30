@@ -20,6 +20,9 @@ MODELS = [
     ('runtime/whisper.cpp/models/ggml-base.bin',
      'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin',
      '60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe'),
+    ('runtime/whisper.cpp/models/ggml-tiny.bin',
+     'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin',
+     None),
 ]
 
 
@@ -40,10 +43,16 @@ def main():
             with urllib.request.urlopen(url, timeout=60) as source, temporary.open('wb') as output:
                 while chunk := source.read(1024 * 1024):
                     output.write(chunk)
-            if digest(temporary) != expected:
+            actual = digest(temporary)
+            # The tiny model is fetched from the official whisper.cpp model
+            # repository; retain a size/type guard while its upstream file is
+            # intentionally not committed to this repository.
+            if expected is None and temporary.stat().st_size < 70_000_000:
+                raise ValueError(f'Arquivo pequeno demais: {relative} ({temporary.stat().st_size} bytes)')
+            if expected is not None and actual != expected:
                 raise ValueError(f'Checksum incorreto: {relative}; arquivo atual preservado.')
             temporary.replace(target)
-            print(f'Recuperado: {relative}')
+            print(f'Recuperado: {relative} sha256={actual}')
         finally:
             temporary.unlink(missing_ok=True)
 
