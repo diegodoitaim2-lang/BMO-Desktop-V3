@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from nanobot.agent.memory import MemoryStore
-from nanobot.session.manager import SessionPolicy
 
 if TYPE_CHECKING:
     from nanobot.agent.loop import AgentLoop
@@ -40,16 +39,10 @@ async def run_dream(loop: AgentLoop, *, commit_prefix: str) -> DreamResult:
                 response = await loop.process_direct(
                     prompt,
                     session_key=MemoryStore.dream_session_key(),
-                    # Keep memory visible to the tool turn.  The session key is
-                    # unique and is pruned below, so this does not expose Dream
-                    # transcript content in the user's durable chat history.
-                    ephemeral=False,
+                    ephemeral=True,
                     tools=store.build_dream_tools(),
                     on_progress=silent,
                     runtime=loop.dream_runtime(),
-                    # Dream is ephemeral for transcript/session persistence, but
-                    # its dedicated tools must still see the durable memory tree.
-                    _session_policy=SessionPolicy(persist=True, log_content=False),
                 )
                 # A normal model stop is not sufficient: a failed write tool can
                 # still be followed by a final text response.  Only advance the
