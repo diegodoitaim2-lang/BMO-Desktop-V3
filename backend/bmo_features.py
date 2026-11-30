@@ -357,6 +357,17 @@ class Features:
                     from nanobot.session.goal_state import goal_state_raw
                     return {'ok': True, 'goal': goal_state_raw(row['metadata']) if row else None}
                 return self.run(goal())
+            if action == 'goal.update' and payload.get('operation') == 'cancel':
+                from nanobot.bus.events import InboundMessage
+                from nanobot.command.router import CommandContext
+                from nanobot.goal.command import cmd_cancel_goal
+                msg = InboundMessage(channel='bmo_desktop', sender_id='user', chat_id=session,
+                                     content='/cancel_goal')
+                ctx = CommandContext(msg=msg, session=None, key=msg.session_key, raw=msg.content,
+                                     loop=self.rt.agent_loop, is_user_turn=True)
+                reply = self.run(cmd_cancel_goal(ctx))
+                return {'ok': reply.content == 'Goal cancelled.', 'result': reply.content,
+                        'error': None if reply.content == 'Goal cancelled.' else reply.content}
             if action in {'goal.create', 'goal.update'}:
                 params = {'objective': str(payload.get('objective', '')), 'ui_summary': str(payload.get('summary', ''))}
                 if action == 'goal.update':
