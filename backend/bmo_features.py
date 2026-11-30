@@ -163,22 +163,16 @@ class Features:
     async def _background(self, name):
         """Shared by manual controls and the actual cron callbacks."""
         import time
-        from nanobot.agent.memory import MemoryStore
+        from nanobot.agent.dream import run_dream
         loop = self.rt._agent_loop
         if name == 'dream':
-            memory = loop.context.memory
-            batch = memory.build_dream_prompt()
-            if batch is None:
-                result = {'ok': True, 'skipped': True, 'result': 'Nenhuma memoria nova para consolidar.'}
-            else:
-                prompt, cursor = batch
-                response = await loop.process_direct(prompt, session_key=memory.dream_session_key(),
-                                                     ephemeral=True, tools=memory.build_dream_tools())
-                if not MemoryStore.dream_run_completed(response):
-                    raise RuntimeError('Consolidacao incompleta; cursor preservado.')
-                memory.set_last_dream_cursor(cursor)
-                memory.compact_history()
-                result = {'ok': True, 'cursor': cursor, 'result': response.content or ''}
+            dream = await run_dream(loop, commit_prefix='BMO Dream')
+            if dream.error:
+                raise RuntimeError(dream.error)
+            result = {'ok': True, 'skipped': not dream.had_input,
+                      'changed': dream.changed, 'commit': dream.commit_sha,
+                      'result': 'Memória consolidada.' if dream.changed
+                      else 'Nenhuma memoria nova para consolidar.'}
         elif name == 'heartbeat':
             file = self.rt.paths.workspace / 'HEARTBEAT.md'
             content = file.read_text(encoding='utf-8') if file.exists() else ''

@@ -43,10 +43,18 @@ async def run_dream(loop: AgentLoop, *, commit_prefix: str) -> DreamResult:
                     on_progress=silent,
                     runtime=loop.dream_runtime(),
                 )
-                if MemoryStore.dream_run_completed(response):
+                # A normal model stop is not sufficient: a failed write tool can
+                # still be followed by a final text response.  Only advance the
+                # cursor after the durable memory actually changed.
+                changed = bool(store.dream_content_diff())
+                if MemoryStore.dream_run_completed(response) and changed:
                     store.set_last_dream_cursor(last_cursor)
                 else:
-                    result.error = MemoryStore.dream_incompletion_reason(response)
+                    result.error = (
+                        MemoryStore.dream_incompletion_reason(response)
+                        if not MemoryStore.dream_run_completed(response)
+                        else "Dream não persistiu alterações na memória."
+                    )
         except Exception as exc:
             result.error = str(exc)
             logger.exception("Dream failed")
