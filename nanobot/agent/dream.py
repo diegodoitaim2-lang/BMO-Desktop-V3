@@ -39,7 +39,10 @@ async def run_dream(loop: AgentLoop, *, commit_prefix: str) -> DreamResult:
                 response = await loop.process_direct(
                     prompt,
                     session_key=MemoryStore.dream_session_key(),
-                    ephemeral=True,
+                    # Keep memory visible to the tool turn.  The session key is
+                    # unique and is pruned below, so this does not expose Dream
+                    # transcript content in the user's durable chat history.
+                    ephemeral=False,
                     tools=store.build_dream_tools(),
                     on_progress=silent,
                     runtime=loop.dream_runtime(),
