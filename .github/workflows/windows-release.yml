@@ -9,6 +9,8 @@ on:
         default: true
         type: boolean
   push:
+    branches:
+      - master
     tags:
       - 'v*'
 
