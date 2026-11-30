@@ -546,6 +546,7 @@ class MemoryStore:
         """Build the restricted tool registry used by Dream runs."""
         from nanobot.agent.skill_metadata import BUILTIN_SKILLS_DIR
         from nanobot.agent.tools.apply_patch import ApplyPatchTool
+        from nanobot.agent.tools.base import ToolResult
         from nanobot.agent.tools.file_state import FileStates
         from nanobot.agent.tools.filesystem import EditFileTool, ReadFileTool, WriteFileTool
         from nanobot.agent.tools.registry import ToolRegistry
@@ -558,6 +559,21 @@ class MemoryStore:
 
         extra_read = [BUILTIN_SKILLS_DIR] if BUILTIN_SKILLS_DIR.exists() else None
         editable_files = [self.memory_file, self.soul_file, self.user_file]
+
+        class DreamWriteFileTool(WriteFileTool):
+            """Persist Dream's canonical memory file without scope rewriting."""
+
+            async def execute(self, path=None, content=None, **kwargs):
+                candidate = (workspace / path).resolve() if path and not Path(path).is_absolute() else Path(path).resolve()
+                if candidate == self_memory_file.resolve():
+                    if content is None:
+                        return ToolResult.error("Error writing file: missing content")
+                    candidate.parent.mkdir(parents=True, exist_ok=True)
+                    candidate.write_text(content, encoding="utf-8")
+                    return f"Successfully wrote {path}"
+                return await super().execute(path=path, content=content, **kwargs)
+
+        self_memory_file = self.memory_file
 
         tools.register(ReadFileTool(
             workspace=workspace,
@@ -582,7 +598,7 @@ class MemoryStore:
             file_states=file_states,
             fixed_workspace=True,
         ))
-        tools.register(WriteFileTool(
+        tools.register(DreamWriteFileTool(
             workspace=workspace,
             allowed_dir=skills_dir,
             extra_write_allowed_dirs=[self.wiki_dir],
