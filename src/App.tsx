@@ -820,20 +820,30 @@ function App() {
   async function refreshAll() {
     setRefreshing(true)
     try {
+      const routeErrors: string[] = []
+      async function loadRoute<T>(route: string, fallback: T): Promise<T> {
+        try {
+          return await getJson<T>(route)
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : 'erro desconhecido'
+          routeErrors.push(`${route}: ${detail}`)
+          return fallback
+        }
+      }
       const [settingsData, systemData, memoryData, historyData, logsData, toolsData, toolsDetailData, channelsData, voicesData, skillsData, subagentsData, tasksData, workspaceData] = await Promise.all([
-        getJson<SettingsState>('/api/settings'),
-        getJson<SystemState>('/api/system'),
-        getJson<{ items: MemoryItem[] }>('/api/memory'),
-        getJson<{ sessions: HistorySession[] }>('/api/history'),
-        getJson<LogsState>('/api/logs'),
-        getJson<{ tools: ToolItem[] }>('/api/tools'),
-        getJson<{ tools: ToolItem[]; count: number }>('/api/tools/detail').catch(() => ({ tools: [] as ToolItem[], count: 0 })),
-        getJson<{ channels: ChannelItem[] }>('/api/channels'),
-        getJson<{ voices: VoiceModel[]; selected?: string }>('/api/voices'),
-        getJson<{ skills: SkillItem[] }>('/api/skills'),
-        getJson<{ items: SubagentItem[]; busy?: boolean }>('/api/subagents'),
-        getJson<{ items: TaskItem[] }>('/api/tasks'),
-        getJson<{ items: WorkspaceItem[]; path: string }>('/api/workspace').catch(() => ({ items: [] as WorkspaceItem[], path: '' })),
+        loadRoute<SettingsState>('/api/settings', settings),
+        loadRoute<SystemState>('/api/system', system),
+        loadRoute<{ items: MemoryItem[] }>('/api/memory', { items: memories }),
+        loadRoute<{ sessions: HistorySession[] }>('/api/history', { sessions: history }),
+        loadRoute<LogsState>('/api/logs', logs),
+        loadRoute<{ tools: ToolItem[] }>('/api/tools', { tools }),
+        loadRoute<{ tools: ToolItem[]; count: number }>('/api/tools/detail', { tools: [], count: 0 }),
+        loadRoute<{ channels: ChannelItem[] }>('/api/channels', { channels }),
+        loadRoute<{ voices: VoiceModel[]; selected?: string }>('/api/voices', { voices: voiceModels }),
+        loadRoute<{ skills: SkillItem[] }>('/api/skills', { skills }),
+        loadRoute<{ items: SubagentItem[]; busy?: boolean }>('/api/subagents', { items: subagents }),
+        loadRoute<{ items: TaskItem[] }>('/api/tasks', { items: tasks }),
+        loadRoute<{ items: WorkspaceItem[]; path: string }>('/api/workspace', { items: workspaceItems, path: workspacePath }),
       ])
       if (!mountedRef.current) return
       setSettings(settingsData)
@@ -888,7 +898,7 @@ function App() {
         subagentsHydratedRef.current = true
       }
       setTasks(tasksData.items || [])
-      setLastError('')
+      setLastError(routeErrors.length ? `Alguns paineis nao puderam ser atualizados. ${routeErrors.join(' | ')}` : '')
       if (settingsData.nanobot?.provider) setProvider(settingsData.nanobot.provider)
       if (settingsData.nanobot?.model) {
         setModel(settingsData.nanobot.model)
