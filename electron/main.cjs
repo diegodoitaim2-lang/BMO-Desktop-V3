@@ -17,6 +17,7 @@ let registeredHotkey = '';
 const isDev = !app.isPackaged;
 const useDevServer = isDev && process.env.BMO_ELECTRON_LOAD_DIST !== '1' && process.env.BMO_USE_DEV_SERVER === '1';
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
+app.setAppUserModelId('com.bmo.desktop');
 
 function mainLog(message) {
   try {
@@ -34,7 +35,9 @@ if (!gotSingleInstanceLock) {
 }
 
 function projectRoot() {
-  return path.join(__dirname, '..');
+  // In a packaged app the authoritative root is app.asar.  Deriving it from
+  // __dirname can point outside the archive when Electron resolves resources.
+  return app.isPackaged ? app.getAppPath() : path.join(__dirname, '..');
 }
 
 function resourcesRoot() {
@@ -534,6 +537,13 @@ function createWindow() {
     const logLine = `[WINDOW] render-process-gone ${details.reason} exitCode=${details.exitCode}\n`;
     fs.appendFileSync(path.join(app.getPath('userData'), 'window.log'), logLine, 'utf8');
     revealWindow();
+  });
+
+  mainWindow.webContents.on('did-finish-load', () => {
+    mainLog(`interface loaded url=${mainWindow.webContents.getURL()}`);
+  });
+  mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    mainLog(`[UI] level=${level} ${sourceId}:${line} ${message}`);
   });
 
   mainWindow.webContents.on('will-navigate', event => event.preventDefault());

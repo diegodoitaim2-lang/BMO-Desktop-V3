@@ -4,9 +4,18 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
+MINIMUM_BYTES = {
+    'runtime/piper/pt_BR-faber-medium.onnx': 10_000_000,
+    'runtime/whisper.cpp/models/ggml-tiny.bin': 70_000_000,
+    'runtime/whisper.cpp/models/ggml-base.bin': 100_000_000,
+}
+
 
 def usable(path: Path) -> bool:
     if not path.is_file() or path.stat().st_size == 0:
+        return False
+    minimum = MINIMUM_BYTES.get(str(path.relative_to(ROOT)), 1)
+    if path.stat().st_size < minimum:
         return False
     with path.open('rb') as stream:
         return not stream.read(128).startswith(b'version https://git-lfs.github.com/spec/v1')

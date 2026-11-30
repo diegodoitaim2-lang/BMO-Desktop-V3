@@ -109,7 +109,7 @@ jobs:
         run: python tools/test_packaged_backend.py
 
       - name: Upload installer artifact
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: BMO-Windows-installer-${{ github.sha }}
@@ -120,9 +120,12 @@ jobs:
           retention-days: 30
 
       - name: Publish GitHub Release
-        if: always() && (github.event_name == 'push' || inputs.publish == true)
+        if: success() && (github.event_name == 'push' || inputs.publish == true)
         uses: softprops/action-gh-release@v2
+        env:
+          GH_TOKEN: ${{ github.token }}
         with:
+          token: ${{ github.token }}
           tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('bmo-build-{0}', github.run_number) }}
           name: BMO Desktop ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('build {0}', github.run_number) }}
           generate_release_notes: true
