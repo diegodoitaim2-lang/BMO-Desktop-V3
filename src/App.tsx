@@ -66,7 +66,7 @@ type Theme = 'dark' | 'soft' | 'cartoon' | 'led' | 'bmo-face' | 'treehouse' | 'n
 type Language = 'pt-BR' | 'en'
 
 type AttachmentItem = { name: string; type: string; url?: string; text?: string; size?: number }
-type Message = { role: 'user' | 'bmo'; text: string; streamId?: string; attachment?: AttachmentItem; attachments?: AttachmentItem[] }
+type Message = { role: 'user' | 'bmo' | 'error'; text: string; streamId?: string; attachment?: AttachmentItem; attachments?: AttachmentItem[] }
 type MemoryItem = { id: string; text: string; createdAt?: number; source?: string; sections?: { facts: string[]; preferences: string[]; projects: string[]; other: string[] } }
 type ProviderState = { hasKey?: boolean; maskedKey?: string; apiBase?: string; oauth?: boolean; local?: boolean; endpointHint?: string; models?: string[] }
 type ProviderTestState = { ok: boolean; message: string } | null
@@ -566,6 +566,10 @@ function persistNotifiedSubagents(ids: Set<string>) {
 }
 
 function friendlyErrorMessage(raw: string) {
+  if (raw === 'A conversa falhou; consulte o diagnostico do BMO.') {
+    return 'Não foi possível concluir a conversa. Verifique o provedor selecionado e tente novamente.'
+  }
+  if (raw.startsWith('O Nanobot não conseguiu responder.')) return raw
   const text = raw.toLowerCase()
   if (text.includes('no api key') || text.includes('provider none') || text.includes('chave') || text.includes('401') || text.includes('user not found')) {
     return 'Ops! Minha chavinha de acesso nao esta pronta. Cole uma chave do OpenRouter em Provedores e eu volto a conversar rapidinho.'
@@ -1153,6 +1157,7 @@ function App() {
       setLastError(error instanceof Error ? error.message : 'Nao foi possivel executar o comando.')
       return
     }
+    const streamId = window.crypto.randomUUID()
     setStateWithStatus('thinking')
     void playUiSound('thinking')
     try {
@@ -1173,7 +1178,6 @@ function App() {
       const token = transport.websocket ? await _ensureBmoToken() : ''
       if (userStoppedRef.current) throw new Error('Conversa interrompida.')
       let receivedDelta = false
-      const streamId = window.crypto.randomUUID()
       let partial = ''
       type Reply = { reply: string; sessionId?: string; subagent?: SubagentItem; task?: TaskItem }
       const data = transport.websocket
@@ -1208,10 +1212,7 @@ function App() {
       const raw = error instanceof Error ? error.message : 'Backend indisponivel'
       const message = friendlyErrorMessage(raw)
       setLastError(message)
-      setMessages((current) => [
-        ...current,
-        { role: 'bmo', text: message },
-      ])
+      setMessages(current => [...current.filter(item => item.streamId !== streamId), { role: 'error', text: message }])
       setStateWithStatus('error', message.split('\n')[0])
     } finally {
       chatSendingRef.current = false
@@ -1605,7 +1606,11 @@ function App() {
         <>
           <div className="messages-scroll">
             <div className="messages">
-              {messages.map((message, index) => (
+              {messages.map((message, index) => message.role === 'error' ? (
+                <div className="connection-result error" role="alert" key={`error-${index}`}>
+                  <AlertCircle size={18} /><span>{message.text}</span>
+                </div>
+              ) : (
                 <div className={`message ${message.role}`} key={`${message.role}-${index}`}>
                   <span>{message.role === 'user' ? ui.user : 'BMO'}</span>
                   {(message.attachments || (message.attachment ? [message.attachment] : [])).map((attachment) => (

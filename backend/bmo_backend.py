@@ -2103,6 +2103,10 @@ def fallback_blocked(detail: str, session_id: str | None = None) -> None:
     log_event("fallback_blocked", detail=detail, session=session_id, action="blocked")
 
 
+class NanobotUnavailable(RuntimeError):
+    """The native runtime failed to complete the chat turn."""
+
+
 def ask_nanobot(message: str, language: str = "pt-BR", session_id: str | None = None) -> str:
     """Usa o AgentLoop real do Nanobot para processar a mensagem.
     ATENCAO: Nao usa mais fallback manual. Se NanobotRuntime falhar,
@@ -2127,7 +2131,7 @@ def ask_nanobot(message: str, language: str = "pt-BR", session_id: str | None = 
         # Nao usa mais o fallback manual (direct_provider_chat).
         # O NanobotRuntime e a unica via de processamento.
         fallback_blocked(detail, session_id)
-        raise RuntimeError("Falha no chat Nanobot: " + re.sub(r"(?i)(?:sk-|Bearer\s+)\S+", "[credencial]", detail)[:400]) from e
+        raise NanobotUnavailable("O Nanobot não conseguiu responder. Verifique o provedor selecionado e tente novamente.") from e
 
 
 def provider_test_result(payload: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -3426,6 +3430,8 @@ class BmoHandler(BaseHTTPRequestHandler):
                     self.send_json(list_skills())
             else:
                 self.send_json({"error": "not found"}, status=404)
+        except NanobotUnavailable as error:
+            self.send_json({"error": str(error)}, status=503)
         except (ValueError, UnicodeDecodeError) as error:
             self.send_json({"error": str(error)}, status=400)
         except urllib.error.HTTPError as error:

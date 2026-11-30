@@ -34,6 +34,14 @@ class FixtureProvider(LLMProvider):
 
 factory.make_provider = lambda config: FixtureProvider(provider_name='ui-fixture')
 import bmo_backend as backend
+_chat = backend.nanobot_integration.chat
+
+def fixture_chat(message, session_id, language):
+    if message == 'UI_NANOBOT_UNAVAILABLE':
+        raise RuntimeError('Nanobot indisponível no teste')
+    return _chat(message, session_id, language)
+
+backend.nanobot_integration.chat = fixture_chat
 backend.wakeword_loop = lambda: None
 backend.speak_text = lambda *args, **kwargs: {'ok': True, 'durationMs': 0}
 backend.play_ui_sound = lambda *args, **kwargs: {'ok': True}
