@@ -35,6 +35,7 @@ async def run_dream(loop: AgentLoop, *, commit_prefix: str) -> DreamResult:
             history = store.build_dream_prompt()
             if history is not None:
                 result.had_input = True
+                memory_before = store.read_memory()
                 prompt, last_cursor = history
                 response = await loop.process_direct(
                     prompt,
@@ -53,7 +54,7 @@ async def run_dream(loop: AgentLoop, *, commit_prefix: str) -> DreamResult:
                 # A normal model stop is not sufficient: a failed write tool can
                 # still be followed by a final text response.  Only advance the
                 # cursor after the durable memory actually changed.
-                changed = bool(store.dream_content_diff())
+                changed = store.read_memory() != memory_before
                 if MemoryStore.dream_run_completed(response) and changed:
                     store.set_last_dream_cursor(last_cursor)
                 else:
