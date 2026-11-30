@@ -8,6 +8,14 @@ exports.default = async function afterPack(context) {
   const icon = path.join(context.packager.projectDir, 'build-support', 'icon.ico');
   const exe = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.exe`);
 
+  // Some npm layouts omit electron-winstaller's optional rcedit helper.
+  // electron-builder already applies the configured icon, so packaging must
+  // remain valid when this optional metadata pass is unavailable.
+  if (!require('fs').existsSync(rcedit)) {
+    console.warn(`Skipping optional rcedit metadata pass: ${rcedit}`);
+    return;
+  }
+
   execFileSync(rcedit, [
     exe,
     '--set-icon',
