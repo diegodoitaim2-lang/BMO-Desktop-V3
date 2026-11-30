@@ -2,6 +2,7 @@ const { app, BrowserWindow, dialog, shell, Tray, Menu, Notification, screen, glo
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
+const { pathToFileURL } = require('url');
 const { applyLoginSettings } = require('./login-settings.cjs');
 
 let mainWindow = null;
@@ -194,6 +195,17 @@ function iconPath() {
     path.join(projectRoot(), 'build-support', 'icon.ico'),
   ];
   return candidates.find((candidate) => fs.existsSync(candidate)) || '';
+}
+
+function packagedIndexFile() {
+  const candidates = [
+    path.join(projectRoot(), 'dist', 'index.html'),
+    path.join(process.resourcesPath, 'app.asar', 'dist', 'index.html'),
+    path.join(process.resourcesPath, 'dist', 'index.html'),
+  ];
+  const indexFile = candidates.find((candidate) => fs.existsSync(candidate));
+  mainLog(`interface candidates=${candidates.join('|')} selected=${indexFile || 'none'}`);
+  return indexFile || candidates[0];
 }
 
 function showMainWindow(forceTop = false) {
@@ -545,6 +557,7 @@ function createWindow() {
   mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
     mainLog(`[UI] level=${level} ${sourceId}:${line} ${message}`);
   });
+  mainWindow.webContents.on('unresponsive', () => mainLog('[WINDOW] renderer unresponsive'));
 
   mainWindow.webContents.on('will-navigate', event => event.preventDefault());
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -571,9 +584,9 @@ function createWindow() {
     mainLog('loading dev server http://127.0.0.1:5173');
     mainWindow.loadURL('http://127.0.0.1:5173');
   } else {
-    const indexFile = path.join(projectRoot(), 'dist', 'index.html');
-    mainLog(`loading file ${indexFile}`);
-    mainWindow.loadFile(indexFile).catch((error) => {
+    const indexFile = packagedIndexFile();
+    mainLog(`loading file URL ${indexFile}`);
+    mainWindow.loadURL(pathToFileURL(indexFile).toString()).catch((error) => {
       mainLog(`loadFile failed: ${error.message}`);
       dialog.showErrorBox('BMO', `Nao consegui carregar a interface:\n${indexFile}\n\n${error.message}`);
       showMainWindow(true);
