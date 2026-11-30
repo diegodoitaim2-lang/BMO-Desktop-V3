@@ -2,10 +2,6 @@ name: Windows installer
 
 on:
   workflow_dispatch:
-
-concurrency:
-  group: windows-installer
-  cancel-in-progress: true
     inputs:
       publish:
         description: Publish a GitHub Release after the build
@@ -17,6 +13,10 @@ concurrency:
       - master
     tags:
       - 'v*'
+
+concurrency:
+  group: windows-installer
+  cancel-in-progress: true
 
 permissions:
   contents: write
