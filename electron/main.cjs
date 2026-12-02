@@ -281,6 +281,20 @@ async function backendPost(pathname, payload) {
   }
 }
 
+async function backendPostData(pathname, payload) {
+  try {
+    const response = await backendFetch(pathname, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {}),
+    }, 10000);
+    return await response.json();
+  } catch (error) {
+    mainLog(`backend post failed ${pathname}: ${error.message}`);
+    return null;
+  }
+}
+
 function escapeHtml(value) {
   return String(value || '')
     .replace(/&/g, '&amp;')
@@ -376,8 +390,8 @@ async function pollReminders() {
     for (const item of data.items || []) {
       if (!item.id || notifiedReminders.has(item.id)) continue;
       // Só marcar como notificado após confirmação do backend.
-      const notified = await backendPost('/api/reminders', { action: 'notify', id: item.id });
-      if (!notified) continue;
+      const claim = await backendPostData('/api/reminders', { action: 'notify', id: item.id });
+      if (!claim || !claim.notifiedNow) continue;
       notifiedReminders.add(item.id);
       await backendPost('/api/sound', { type: 'ack' });
       if (!item.backendFired) backendPost('/api/speak', { text: `Ei. Lembrete: ${item.text}` });
@@ -566,6 +580,11 @@ function createWindow() {
   });
 
   mainWindow.on('close', (event) => {
+    if (process.env.BMO_RENDERER_SMOKE_TEST === '1') {
+      isQuitting = true;
+      app.quit();
+      return;
+    }
     if (isQuitting) return;
     event.preventDefault();
     mainWindow.hide();
@@ -586,11 +605,23 @@ function createWindow() {
   } else {
     const indexFile = packagedIndexFile();
     mainLog(`loading file URL ${indexFile}`);
-    mainWindow.loadURL(pathToFileURL(indexFile).toString()).catch((error) => {
-      mainLog(`loadFile failed: ${error.message}`);
-      dialog.showErrorBox('BMO', `Nao consegui carregar a interface:\n${indexFile}\n\n${error.message}`);
+    const url = pathToFileURL(indexFile).toString();
+    const loadInterface = async () => {
+      let lastError;
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          await mainWindow.loadURL(url);
+          return;
+        } catch (error) {
+          lastError = error;
+          mainLog(`loadFile attempt ${attempt}/2 failed: ${error.message}`);
+          if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 300));
+        }
+      }
+      dialog.showErrorBox('BMO', `Nao consegui carregar a interface:\n${indexFile}\n\n${lastError.message}`);
       showMainWindow(true);
-    });
+    };
+    void loadInterface();
   }
 }
 

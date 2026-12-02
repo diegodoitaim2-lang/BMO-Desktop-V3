@@ -1,5 +1,5 @@
 import { CameraControl } from './CameraControl'
-import { type ChangeEvent, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { type ChangeEvent, type FormEvent, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { memo } from 'react'
 
 import {
@@ -68,7 +68,7 @@ type Language = 'pt-BR' | 'en'
 type AttachmentItem = { name: string; type: string; url?: string; text?: string; size?: number }
 type Message = { role: 'user' | 'bmo'; text: string; streamId?: string; attachment?: AttachmentItem; attachments?: AttachmentItem[] }
 type MemoryItem = { id: string; text: string; createdAt?: number; source?: string; sections?: { facts: string[]; preferences: string[]; projects: string[]; other: string[] } }
-type ProviderState = { hasKey?: boolean; maskedKey?: string; apiBase?: string; oauth?: boolean; local?: boolean; endpointHint?: string; models?: string[] }
+type ProviderState = { hasKey?: boolean; maskedKey?: string; apiBase?: string; oauth?: boolean; authenticated?: boolean; local?: boolean; endpointHint?: string; models?: string[] }
 type ProviderTestState = { ok: boolean; message: string } | null
 type VoiceModel = { file: string; label: string; language: string; path: string }
 type WhisperModelChoice = 'tiny' | 'base' | 'small'
@@ -153,6 +153,14 @@ type ChannelItem = { id: string; label: string; fields: string[]; hints?: string
 type LogsState = { logFile?: string; lines: string[] }
 type SkillItem = { id: string; title: string; description: string; path: string; name?: string; status?: string }
 type ReminderItem = { id: string; text: string; dueAt: number; createdAt?: number; done?: boolean; backendFired?: boolean }
+type OAuthLoginState = {
+  sessionId: string
+  provider: string
+  status: 'running' | 'awaiting_input' | 'succeeded' | 'failed'
+  logs: string[]
+  prompt: string | null
+  promptId: number
+}
 type BmoNotification = { title: string; text: string; kind?: 'success' | 'error' | 'info' } | null
 
 declare global {
@@ -652,6 +660,9 @@ function App() {
   const [historyExportOpen, setHistoryExportOpen] = useState(false)
   const [testingProvider, setTestingProvider] = useState(false)
   const [providerTest, setProviderTest] = useState<ProviderTestState>(null)
+  const [oauthLogin, setOAuthLogin] = useState<OAuthLoginState | null>(null)
+  const [oauthAnswer, setOAuthAnswer] = useState('')
+  const [oauthError, setOAuthError] = useState('')
   const [catalogs, setCatalogs] = useState<Record<string, string[]>>({})
   useEffect(() => {
     let active = true
@@ -678,6 +689,8 @@ function App() {
   const [channelHints, setChannelHints] = useState<Record<string, string[]>>({})
   const [channelSecrets, setChannelSecrets] = useState<Record<string, Record<string, string>>>({})
   const [dueReminder, setDueReminder] = useState<ReminderItem | null>(null)
+  const dueReminderRef = useRef<ReminderItem | null>(null)
+  const reminderCheckInProgressRef = useRef(false)
   const [activeNotification, setActiveNotification] = useState<BmoNotification>(null)
   const [subagents, setSubagents] = useState<SubagentItem[]>([])
   type WorkspaceItem = { name: string; path: string; is_dir: boolean; size: number; modified: number; category: string }
@@ -709,6 +722,7 @@ function App() {
     if (wakeEnabled && previous !== undefined && wakeId > previous) startWakeConversation()
   }, [wakeId, wakeEnabled])
   const [microphoneBusy, setMicrophoneBusy] = useState(false)
+  const [microphoneLevel, setMicrophoneLevel] = useState(0)
   const [microphoneResult, setMicrophoneResult] = useState('')
   const startupSoundPlayedRef = useRef(false)
   const mountedRef = useRef(false)
@@ -772,6 +786,63 @@ function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    if (!microphoneBusy) return
+    let active = true
+    let inFlight = false
+    const pollMicrophoneLevel = async () => {
+      if (!active || inFlight || document.hidden) return
+      inFlight = true
+      try {
+        const data = await getJson<{ level: number }>('/api/microphone/level')
+        if (active) setMicrophoneLevel(Math.max(0, Math.min(1, data.level)))
+      } catch {
+        // The level meter must not interrupt microphone capture.
+      } finally {
+        inFlight = false
+      }
+    }
+    void pollMicrophoneLevel()
+    const timer = window.setInterval(() => void pollMicrophoneLevel(), 400)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [microphoneBusy])
+
+  const oauthLoginSessionId = oauthLogin?.sessionId
+  const oauthLoginStatus = oauthLogin?.status
+  const refreshAllRef = useRef(refreshAll)
+  refreshAllRef.current = refreshAll
+  useEffect(() => {
+    if (!oauthLoginSessionId || !oauthLoginStatus || ['succeeded', 'failed'].includes(oauthLoginStatus)) return
+    let active = true
+    let inFlight = false
+    const pollOAuthLogin = async () => {
+      if (!active || inFlight) return
+      inFlight = true
+      try {
+        const state = await getJson<OAuthLoginState>(
+          `/api/provider/login/status?sessionId=${encodeURIComponent(oauthLoginSessionId)}`,
+        )
+        if (active) {
+          setOAuthLogin(state)
+          if (state.status === 'succeeded') void refreshAllRef.current()
+        }
+      } catch (error) {
+        if (active) setOAuthError(error instanceof Error ? error.message : 'Falha ao atualizar o login OAuth.')
+      } finally {
+        inFlight = false
+      }
+    }
+    void pollOAuthLogin()
+    const timer = window.setInterval(() => void pollOAuthLogin(), 500)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [oauthLoginSessionId, oauthLoginStatus])
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
@@ -1224,6 +1295,7 @@ function App() {
     if (!testOnly) { continuous.current = true; setContinuousOn(true) }
     setMicrophoneBusy(true)
     setMicrophoneResult('')
+    setMicrophoneLevel(0)
     setStateWithStatus('listening', language === 'en' ? 'BMO is listening in English...' : 'BMO esta ouvindo em pt-BR...')
     void playUiSound('thinking')
     try {
@@ -1270,6 +1342,7 @@ function App() {
       continuous.current = false
       setContinuousOn(false)
       setMicrophoneBusy(false)
+      setMicrophoneLevel(0)
     }
   }
 
@@ -1389,15 +1462,19 @@ function App() {
         apiKey: cleanApiKey,
         apiBase: apiBase.trim(),
       })
-      if (data.ok && cleanApiKey) {
+      if (data.ok && settings.providers?.[provider]?.oauth) {
+        await saveProviderSettings({ silent: true })
+        setProviderTest(data)
+        setStatus('Conexao Codex verificada e configuracao salva')
+      } else if (data.ok && cleanApiKey) {
         await saveProviderSettings({ silent: true })
         setProviderTest({ ok: true, message: `${data.message} Chave salva.` })
         setStatus('Conexao OK e chave salva')
       } else {
         setProviderTest(data)
         setStatus(data.message)
-        await refreshAll()
       }
+
       setStateWithStatus(data.ok ? 'idle' : 'error')
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Falha ao testar conexao'
@@ -1408,6 +1485,75 @@ function App() {
       setTestingProvider(false)
     }
   }
+
+  async function startProviderLogin() {
+    setOAuthLogin(null)
+    setOAuthAnswer('')
+    setOAuthError('')
+    setProviderTest(null)
+    try {
+      const state = await postJson<OAuthLoginState & { ok: boolean }>('/api/provider/login', {
+        provider,
+        model: customModel.trim() || model,
+      })
+      setOAuthLogin(state)
+    } catch (error) {
+      setOAuthError(error instanceof Error ? error.message : 'Falha ao iniciar o login OAuth.')
+    }
+  }
+
+  async function disconnectCodex() {
+    setSavingProvider(true)
+    try {
+      const result = await postJson<{ settings: SettingsState }>('/api/provider/logout', { provider: 'openai_codex' })
+      setSettings(result.settings)
+      setProviderTest(null)
+      setStatus('OpenAI Codex desconectado')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Nao foi possivel desconectar o OpenAI Codex.'
+      setProviderTest({ ok: false, message })
+      setStatus(message)
+    } finally {
+      setSavingProvider(false)
+    }
+  }
+
+  async function reauthenticateCodex() {
+    if (!window.confirm('Desconectar a credencial Codex compartilhada com o Nanobot e abrir o login para outra conta?')) return
+    setSavingProvider(true)
+    try {
+      const result = await postJson<{ settings: SettingsState }>('/api/provider/logout', { provider: 'openai_codex' })
+      setSettings(result.settings)
+      setOAuthLogin(null)
+      setOAuthError('')
+      setProviderTest(null)
+      await startProviderLogin()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Nao foi possivel iniciar a nova autenticacao Codex.'
+      setOAuthError(message)
+      setStatus(message)
+    } finally {
+      setSavingProvider(false)
+    }
+  }
+
+  async function submitOAuthAnswer(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!oauthLogin || oauthLogin.status !== 'awaiting_input') return
+    try {
+      await postJson('/api/provider/login/answer', {
+        sessionId: oauthLogin.sessionId,
+        promptId: oauthLogin.promptId,
+        answer: oauthAnswer,
+      })
+      setOAuthAnswer('')
+      setOAuthError('')
+      setOAuthLogin((current) => current ? { ...current, status: 'running', prompt: null } : current)
+    } catch (error) {
+      setOAuthError(error instanceof Error ? error.message : 'Falha ao enviar a resposta OAuth.')
+    }
+  }
+
   async function addMemory() {
     const data = await postJson<{ items: MemoryItem[] }>('/api/memory', { action: 'add', text: memoryText })
     setMemories(data.items)
@@ -1559,6 +1705,7 @@ function App() {
   async function completeReminder() {
     if (!dueReminder) return
     await postJson('/api/reminders', { action: 'complete', id: dueReminder.id })
+    dueReminderRef.current = null
     setDueReminder(null)
     setStatus('Lembrete concluido')
   }
@@ -1566,6 +1713,7 @@ function App() {
   async function snoozeReminder(minutes = 10) {
     if (!dueReminder) return
     await postJson('/api/reminders', { action: 'snooze', id: dueReminder.id, minutes })
+    dueReminderRef.current = null
     setDueReminder(null)
     setStatus(`Lembrete adiado por ${minutes} minutos`)
   }
@@ -1633,6 +1781,18 @@ function App() {
               <button disabled={microphoneBusy && !continuousOn} aria-pressed={continuousOn} aria-label={continuousOn ? 'Desligar microfone' : 'Iniciar conversa contínua'} title={continuousOn ? 'Desligar microfone' : 'Iniciar conversa contínua'} className={continuousOn ? 'active-tool' : ''} onClick={() => { if (continuous.current) { continuous.current = false; void postJson('/api/listen/stop', {}).catch(() => {}); setContinuousOn(false) } else void handleVoiceChat() }}>
                 <Mic size={20} />
               </button>
+              {microphoneBusy && (
+                <div
+                  className="microphone-level"
+                  role="meter"
+                  aria-label="Nível do microfone"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(microphoneLevel * 100)}
+                >
+                  <span style={{ width: `${Math.round(microphoneLevel * 100)}%` }} />
+                </div>
+              )}
               <button onClick={() => fileInputRef.current?.click()} title={ui.attachFile}>
                 <Paperclip size={20} />
               </button>
@@ -1668,7 +1828,8 @@ function App() {
       const localProvider = Boolean(providerInfo?.local)
       const providerOptions = Object.keys(settings.providers || {})
       const providersReady = !settingsLoadError && providerOptions.length > 0
-      const busy = savingProvider || testingProvider
+      const oauthLoginActive = !!oauthLogin && ['running', 'awaiting_input'].includes(oauthLogin.status)
+      const busy = savingProvider || testingProvider || oauthLoginActive
       return (
         <div className="panel-grid">
           <section className="config-card wide">
@@ -1696,6 +1857,18 @@ function App() {
                   disabled={busy || !providersReady}
                   onChange={(event) => {
                     const next = event.target.value
+                    const selectedModel = (customModel.trim() || model).toLowerCase()
+                    const modelProvider = selectedModel.split('/')[0].replace(/-/g, '_')
+                    if (
+                      (next === 'openai_codex' && modelProvider !== 'openai_codex') ||
+                      (provider === 'openai_codex' && next !== 'openai_codex')
+                    ) {
+                      const nextModel = settings.providers?.[next]?.models?.[0]
+                      if (nextModel) {
+                        setModel(nextModel)
+                        setCustomModel(nextModel)
+                      }
+                    }
                     setProviderTest(null)
                     setProvider(next)
                     setApiBase(settings.providers?.[next]?.apiBase || '')
@@ -1730,19 +1903,61 @@ function App() {
               <button disabled={busy || !providersReady} onClick={() => void saveProviderSettings()}>
                 <Save size={16} /> Salvar provedor
               </button>
-              {providerInfo?.oauth && <button disabled={busy || !providersReady} onClick={async () => {
-                try { setProviderTest(await postJson<{ok:boolean; message:string}>('/api/provider/login', {provider})) }
-                catch { setProviderTest({ok:false,message:'Falha ao iniciar a autorização.'}) }
-              }}>Entrar com minha conta</button>}
+              {providerInfo?.oauth && <button disabled={busy || !providersReady} onClick={() => void startProviderLogin()}>
+                {provider === 'openai_codex' && providerInfo.authenticated ? 'Validar e ativar OpenAI Codex' : 'Entrar com minha conta'}
+              </button>}
+              {provider === 'openai_codex' && providerInfo?.authenticated && (
+                <>
+                  <button disabled={busy || !providersReady} onClick={() => void disconnectCodex()}>
+                    Desconectar
+                  </button>
+                  <button disabled={busy || !providersReady} onClick={() => void reauthenticateCodex()}>
+                    Desconectar e autenticar outra conta
+                  </button>
+                </>
+              )}
               <button disabled={busy || !providersReady} onClick={() => void testProvider()}>
                 <RefreshCw size={16} className={testingProvider ? 'spin' : ''} /> {testingProvider ? 'Testando...' : 'Testar conexao'}
               </button>
-              {providersReady && <StatusPill ok={providerInfo?.hasKey || localProvider} label={providerInfo?.hasKey ? `Chave salva para ${provider}` : localProvider ? `${provider} local` : `Nenhuma chave salva para ${provider}`} />}
+              {providersReady && <StatusPill
+                ok={provider === 'openai_codex' ? Boolean(providerInfo?.authenticated) : Boolean(providerInfo?.hasKey || localProvider)}
+                label={provider === 'openai_codex'
+                  ? providerInfo?.authenticated ? 'Token OAuth Codex disponivel' : 'OAuth Codex desconectado'
+                  : providerInfo?.hasKey ? `Chave salva para ${provider}` : localProvider ? `${provider} local` : `Nenhuma chave salva para ${provider}`}
+              />}
             </div>
             {providerTest && (
               <div className={providerTest.ok ? 'connection-result ok' : 'connection-result error'}>
                 {providerTest.ok ? <CheckCircle2 size={18} /> : <AlertCircle size={18} />}
                 <span>{providerTest.message}</span>
+              </div>
+            )}
+            {oauthLogin && (
+              <div className="oauth-login-panel" aria-live="polite">
+                <strong>
+                  Login OAuth · {oauthLogin.provider.replaceAll('_', '-')} · {
+                    oauthLogin.status === 'awaiting_input' ? 'Aguardando sua resposta' :
+                    oauthLogin.status === 'succeeded' ? 'Concluído' :
+                    oauthLogin.status === 'failed' ? 'Falhou' : 'Em andamento'
+                  }
+                </strong>
+                <pre>{oauthLogin.logs.join('\n') || 'Preparando autenticação...'}</pre>
+                {oauthLogin.status === 'awaiting_input' && oauthLogin.prompt && (
+                  <form className="oauth-login-prompt" onSubmit={(event) => void submitOAuthAnswer(event)}>
+                    <label>
+                      {oauthLogin.prompt}
+                      <input
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={oauthAnswer}
+                        onChange={(event) => setOAuthAnswer(event.target.value)}
+                      />
+                    </label>
+                    <button type="submit" disabled={!oauthAnswer.trim()}>Continuar</button>
+                  </form>
+                )}
+                {oauthError && <p role="alert">{oauthError}</p>}
+                {!oauthLoginActive && <button onClick={() => { setOAuthLogin(null); setOAuthError('') }}>Fechar</button>}
               </div>
             )}
           </section>
@@ -2605,23 +2820,24 @@ function App() {
   }
 
   async function checkDueReminders() {
+    if (document.hidden || dueReminderRef.current || reminderCheckInProgressRef.current) return
+    reminderCheckInProgressRef.current = true
     try {
-      if (document.hidden) return
       const data = await getJson<{ items: ReminderItem[] }>('/api/reminders?due=1')
-      if (!mountedRef.current) return
-      if (data.items?.length) {
-        const next = data.items[0]
-        setDueReminder((current) => {
-          if (current) return current
-          setMessages((current) => [...current, { role: 'bmo', text: `Lembrete: ${next.text}` }])
-          void postJson('/api/reminders', { action: 'notify', id: next.id })
-          void playUiSound('ack')
-          if (!next.backendFired) void speak(`Ei. Lembrete: ${next.text}`)
-          return next
-        })
-      }
+      if (!mountedRef.current || dueReminderRef.current) return
+      const next = data.items?.[0]
+      if (!next) return
+      const claim = await postJson<{ notifiedNow: boolean }>('/api/reminders', { action: 'notify', id: next.id })
+      if (!claim.notifiedNow || !mountedRef.current || dueReminderRef.current) return
+      dueReminderRef.current = next
+      setDueReminder(next)
+      setMessages((current) => [...current, { role: 'bmo', text: `Lembrete: ${next.text}` }])
+      void playUiSound('ack')
+      if (!next.backendFired) void speak(`Ei. Lembrete: ${next.text}`)
     } catch {
       // Reminder checks are best effort.
+    } finally {
+      reminderCheckInProgressRef.current = false
     }
   }
 

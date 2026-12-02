@@ -152,6 +152,162 @@ MAX_CONTEXT_MESSAGES = 10
 MAX_CONTEXT_CHARS = 6500
 _chat_busy = threading.Event()
 _listen_cancel = threading.Event()
+_microphone_level_lock = threading.Lock()
+_microphone_level = 0.0
+_oauth_login_condition = threading.Condition()
+_oauth_login_state: dict[str, Any] | None = None
+
+
+def _set_microphone_level(level: float) -> None:
+    global _microphone_level
+    with _microphone_level_lock:
+        _microphone_level = max(0.0, min(1.0, level))
+
+
+def _get_microphone_level() -> float:
+    with _microphone_level_lock:
+        return _microphone_level
+
+
+def _oauth_login_snapshot(session_id: str) -> dict[str, Any] | None:
+    with _oauth_login_condition:
+        state = _oauth_login_state
+        if not state or state["sessionId"] != session_id:
+            return None
+        return {
+            "sessionId": state["sessionId"],
+            "provider": state["provider"],
+            "status": state["status"],
+            "logs": list(state["logs"]),
+            "prompt": state["prompt"],
+            "promptId": state["promptId"],
+        }
+
+
+def _append_oauth_login_log(session_id: str, message: str) -> None:
+    plain_message = re.sub(r"\[/?(?:red|green|cyan|dim|yellow)\]", "", str(message))
+    with _oauth_login_condition:
+        if not _oauth_login_state or _oauth_login_state["sessionId"] != session_id:
+            return
+        logs = _oauth_login_state["logs"]
+        logs.append(plain_message)
+        del logs[:-100]
+        _oauth_login_condition.notify_all()
+
+
+def _oauth_login_prompt(session_id: str, prompt: str) -> str:
+    with _oauth_login_condition:
+        state = _oauth_login_state
+        if not state or state["sessionId"] != session_id:
+            raise RuntimeError("OAuth login session is no longer active.")
+        state["promptId"] += 1
+        state["prompt"] = prompt
+        state["status"] = "awaiting_input"
+        state["answer"] = None
+        prompt_id = state["promptId"]
+        _oauth_login_condition.notify_all()
+        deadline = time.monotonic() + 600
+        while state["answer"] is None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                state["prompt"] = None
+                raise TimeoutError("OAuth login input timed out.")
+            _oauth_login_condition.wait(remaining)
+            if _oauth_login_state is not state or state["promptId"] != prompt_id:
+                raise RuntimeError("OAuth login prompt was replaced.")
+        answer = state["answer"]
+        state["answer"] = None
+        state["prompt"] = None
+        state["status"] = "running"
+        return answer
+
+
+def _answer_oauth_login(session_id: str, prompt_id: int, answer: str) -> bool:
+    with _oauth_login_condition:
+        state = _oauth_login_state
+        if (
+            not state
+            or state["sessionId"] != session_id
+            or state["status"] != "awaiting_input"
+            or state["promptId"] != prompt_id
+        ):
+            return False
+        state["answer"] = answer
+        state["status"] = "running"
+        _oauth_login_condition.notify_all()
+        return True
+
+
+def _run_oauth_login(session_id: str, provider: str, model: str) -> None:
+    try:
+        from nanobot.cli.provider import login_provider_interactive
+
+        login_options = {"open_browser": True} if provider == OPENAI_CODEX_PROVIDER else {}
+        login_provider_interactive(
+            provider,
+            print_fn=lambda message: _append_oauth_login_log(session_id, message),
+            prompt_fn=lambda prompt: _oauth_login_prompt(session_id, prompt),
+            **login_options,
+        )
+        if provider == OPENAI_CODEX_PROVIDER:
+            result = provider_test_result({"provider": provider, "model": model})
+            if not result.get("ok"):
+                raise RuntimeError(
+                    "O login terminou, mas a conexão Codex não foi validada: "
+                    + str(result.get("message") or "sem resposta do modelo")
+                )
+            update_settings({"nanobot": {"provider": provider, "model": model}})
+            _append_oauth_login_log(
+                session_id,
+                f"Conexão OpenAI Codex validada com {model}; provedor e modelo salvos.",
+            )
+    except (Exception, SystemExit) as error:
+        with _oauth_login_condition:
+            state = _oauth_login_state
+            if state and state["sessionId"] == session_id:
+                if str(error):
+                    state["logs"].append(str(error))
+                state["prompt"] = None
+                state["status"] = "failed"
+                _oauth_login_condition.notify_all()
+    else:
+        with _oauth_login_condition:
+            state = _oauth_login_state
+            if state and state["sessionId"] == session_id:
+                state["prompt"] = None
+                state["status"] = "succeeded"
+                _oauth_login_condition.notify_all()
+
+
+def _start_oauth_login(provider: str, model: str = "") -> dict[str, Any]:
+    global _oauth_login_state
+    provider = normalize_provider_name(provider)
+    if provider == OPENAI_CODEX_PROVIDER:
+        model = normalize_codex_model(model)
+    with _oauth_login_condition:
+        if _oauth_login_state and _oauth_login_state["status"] in {"running", "awaiting_input"}:
+            raise RuntimeError("An OAuth login is already in progress.")
+        session_id = uuid.uuid4().hex
+        _oauth_login_state = {
+            "sessionId": session_id,
+            "provider": provider,
+            "model": model,
+            "status": "running",
+            "logs": [],
+            "prompt": None,
+            "promptId": 0,
+            "answer": None,
+        }
+    worker = threading.Thread(
+        target=_run_oauth_login,
+        args=(session_id, provider, model),
+        name="OAuthLogin",
+        daemon=True,
+    )
+    worker.start()
+    return _oauth_login_snapshot(session_id) or {}
+
+
 try:
     SAO_PAULO_TZ = ZoneInfo("America/Sao_Paulo")
 except Exception as error:
@@ -169,6 +325,51 @@ PROVIDER_NAMES = [spec.name for spec in PROVIDERS]
 for spec in PROVIDERS:
     if spec.env_key and not spec.is_oauth:
         PROVIDER_ENV_KEYS.setdefault(spec.name, spec.env_key)
+
+
+OPENAI_CODEX_PROVIDER = "openai_codex"
+
+
+def normalize_provider_name(provider: Any) -> str:
+    value = str(provider or "").strip().lower()
+    normalized = value.replace("-", "_")
+    return normalized if any(spec.name == normalized for spec in PROVIDERS) else value
+
+
+def default_provider_model(provider: str) -> str:
+    spec = next((item for item in PROVIDERS if item.name == provider), None)
+    if spec and spec.builtin_models:
+        return spec.builtin_models[0].id
+    return ""
+
+
+def normalize_codex_model(model: Any, *, default_if_missing: bool = True) -> str:
+    value = str(model or "").strip()
+    if not value:
+        if default_if_missing:
+            return default_provider_model(OPENAI_CODEX_PROVIDER)
+        raise ValueError("Selecione um modelo do OpenAI Codex.")
+    if "/" not in value:
+        return f"openai-codex/{value}"
+    prefix, model_name = value.split("/", 1)
+    if prefix.lower() in {"openai-codex", "openai_codex"} and model_name:
+        return f"openai-codex/{model_name}"
+    raise ValueError("O modelo selecionado não pertence ao provedor OpenAI Codex.")
+
+
+def openai_codex_auth_status() -> bool:
+    try:
+        from nanobot.cli.provider import openai_codex_authenticated
+
+        return openai_codex_authenticated()
+    except Exception as error:
+        log_event(
+            "provider_auth_status_failed",
+            provider=OPENAI_CODEX_PROVIDER,
+            error=type(error).__name__,
+        )
+        return False
+
 
 BMO_SYSTEM_PROMPT = """Eu sou o BMO, um assistente pessoal de IA.  # DEPRECATED
 
@@ -671,7 +872,7 @@ def provider_secret_values(provider: str) -> list[str]:
 
 def active_provider() -> str:
     defaults = load_nanobot_config().get("agents", {}).get("defaults", {})
-    return str(defaults.get("provider") or "openrouter").lower()
+    return normalize_provider_name(defaults.get("provider") or "openrouter")
 
 
 def active_model() -> str:
@@ -825,6 +1026,13 @@ def current_settings() -> dict[str, Any]:
     app_config = load_app_config()
     nanobot_config = load_nanobot_config()
     defaults = nanobot_config.get("agents", {}).get("defaults", {})
+    selected_provider = normalize_provider_name(defaults.get("provider") or "openrouter")
+    selected_model = str(defaults.get("model") or "nvidia/nemotron-3-ultra-550b-a55b:free")
+    if selected_provider == OPENAI_CODEX_PROVIDER:
+        try:
+            selected_model = normalize_codex_model(selected_model)
+        except ValueError:
+            pass
     providers_config = nanobot_config.get("providers", {})
     providers = {}
     for spec in PROVIDERS:
@@ -841,11 +1049,13 @@ def current_settings() -> dict[str, Any]:
             "keyCount": len(api_keys),
             "apiBase": provider_config.get("apiBase") or provider_config.get("baseUrl") or "",
         }
+        if provider == OPENAI_CODEX_PROVIDER:
+            providers[provider]["authenticated"] = openai_codex_auth_status()
     return {
         "app": app_config,
         "nanobot": {
-            "provider": defaults.get("provider", "openrouter"),
-            "model": defaults.get("model", "nvidia/nemotron-3-ultra-550b-a55b:free"),
+            "provider": selected_provider,
+            "model": selected_model,
             "temperature": defaults.get("temperature", 0.7),
             "maxTokens": defaults.get("maxTokens", 4096),
             "contextWindowTokens": defaults.get("contextWindowTokens", 8192),
@@ -881,11 +1091,35 @@ def update_settings(payload: dict[str, Any]) -> dict[str, Any]:
                 app_config[key] = value
         write_app_config(app_config)
     if isinstance(payload.get("nanobot"), dict):
-        for target in [root_config.setdefault("agents", {}).setdefault("defaults", {}), runtime_config.setdefault("agents", {}).setdefault("defaults", {})]:
-            if payload["nanobot"].get("provider"):
-                target["provider"] = str(payload["nanobot"]["provider"]).lower()
-            if payload["nanobot"].get("model"):
-                target["model"] = str(payload["nanobot"]["model"])
+        nanobot_payload = payload["nanobot"]
+        if "provider" in nanobot_payload or "model" in nanobot_payload:
+            root_defaults = root_config.setdefault("agents", {}).setdefault("defaults", {})
+            runtime_defaults = runtime_config.setdefault("agents", {}).setdefault("defaults", {})
+            provider = normalize_provider_name(
+                nanobot_payload.get("provider")
+                or runtime_defaults.get("provider")
+                or root_defaults.get("provider")
+                or "openrouter"
+            )
+            requested_model = nanobot_payload.get("model")
+            model = str(
+                requested_model
+                or runtime_defaults.get("model")
+                or root_defaults.get("model")
+                or ""
+            ).strip()
+            if provider == OPENAI_CODEX_PROVIDER:
+                try:
+                    model = normalize_codex_model(model)
+                except ValueError:
+                    if requested_model:
+                        raise
+                    model = default_provider_model(OPENAI_CODEX_PROVIDER)
+            elif model.lower().startswith(("openai-codex/", "openai_codex/")):
+                raise ValueError("O provedor e o modelo selecionados não correspondem.")
+            for target in (root_defaults, runtime_defaults):
+                target["provider"] = provider
+                target["model"] = model
     if isinstance(payload.get("whisper"), dict):
         for target in [root_config.setdefault("whisper", dict(DEFAULT_WHISPER_CONFIG)), runtime_config.setdefault("whisper", dict(DEFAULT_WHISPER_CONFIG))]:
             for key in ("gpu_enabled", "gpu_index", "model", "fallback_to_cpu"):
@@ -2142,8 +2376,17 @@ def ask_nanobot(message: str, language: str = "pt-BR", session_id: str | None = 
 
 def provider_test_result(payload: dict[str, Any] | None = None) -> dict[str, Any]:
     payload = payload or {}
-    provider = str(payload.get("provider") or active_provider()).lower()
-    model = str(payload.get("model") or active_model())
+    provider = normalize_provider_name(payload.get("provider") or active_provider())
+    requested_model = str(payload.get("model") or "").strip()
+    if provider == OPENAI_CODEX_PROVIDER:
+        if not requested_model and active_provider() != OPENAI_CODEX_PROVIDER:
+            requested_model = default_provider_model(OPENAI_CODEX_PROVIDER)
+        try:
+            model = normalize_codex_model(requested_model or active_model())
+        except ValueError as error:
+            return {"ok": False, "message": str(error)}
+    else:
+        model = requested_model or active_model()
     keys = split_secret_values(str(payload.get("apiKey") or "")) or provider_secret_values(provider)
     spec = next((item for item in PROVIDERS if item.name == provider), None)
     if spec is None:
@@ -2285,17 +2528,23 @@ def record_microphone(seconds: float = 5.0, samplerate: int = 16000) -> Path:
     quiet = 0
     heard = False
     _listen_cancel.clear()
-    with sd.InputStream(samplerate=samplerate, channels=1, dtype="int16") as stream:
-        for _ in range(int(seconds * 10)):
-            block, _overflow = stream.read(samplerate // 10)
-            if _listen_cancel.is_set():
-                raise RuntimeError("Escuta encerrada.")
-            blocks.append(block.copy())
-            active = np.sqrt(np.mean(block.astype(np.float32) ** 2)) > 180
-            heard = heard or active
-            quiet = 0 if active else quiet + 1
-            if heard and quiet >= 9:
-                break
+    _set_microphone_level(0.0)
+    try:
+        with sd.InputStream(samplerate=samplerate, channels=1, dtype="int16") as stream:
+            for _ in range(int(seconds * 10)):
+                block, _overflow = stream.read(samplerate // 10)
+                if _listen_cancel.is_set():
+                    raise RuntimeError("Escuta encerrada.")
+                blocks.append(block.copy())
+                rms = float(np.sqrt(np.mean(block.astype(np.float32) ** 2)))
+                _set_microphone_level(rms / 6000.0)
+                active = rms > 180
+                heard = heard or active
+                quiet = 0 if active else quiet + 1
+                if heard and quiet >= 9:
+                    break
+    finally:
+        _set_microphone_level(0.0)
     if not heard:
         raise RuntimeError("Nenhuma fala detectada.")
     recording = np.concatenate(blocks)
@@ -2484,14 +2733,21 @@ def reminders_status(due_only: bool = False) -> dict[str, Any]:
 
 def update_reminder(payload: dict[str, Any]) -> dict[str, Any]:
     action = str(payload.get("action") or "create")
+    notified_now = False
     with reminders_lock:
         items = read_items(REMINDERS_FILE)
         if action == "create":
             items.append({"id": uuid.uuid4().hex[:12], "text": str(payload.get("text") or "Lembrete"), "dueAt": int(payload.get("dueAt") or time.time() + 60), "createdAt": int(time.time()), "completed": False, "notified": False})
         elif action == "notify":
             for item in items:
-                if item.get("id") == payload.get("id"):
+                if (
+                    item.get("id") == payload.get("id")
+                    and not item.get("completed")
+                    and not item.get("notified")
+                    and int(item.get("dueAt") or 0) <= int(time.time())
+                ):
                     item["notified"] = True
+                    notified_now = True
         elif action == "complete":
             for item in items:
                 if item.get("id") == payload.get("id"):
@@ -2506,7 +2762,7 @@ def update_reminder(payload: dict[str, Any]) -> dict[str, Any]:
         elif action == "delete":
             items = [item for item in items if item.get("id") != payload.get("id")]
         write_items(REMINDERS_FILE, items)
-        return {"items": items}
+        return {"items": items, "notifiedNow": notified_now}
 
 
 def reminder_due_label(due_at: int) -> str:
@@ -2998,12 +3254,14 @@ def openapi_spec() -> dict[str, Any]:
 
 GET_ROUTES = {
     "/api/health", "/api/config", "/api/settings", "/api/voices", "/api/system", "/api/reminders",
+    "/api/provider/login/status", "/api/microphone/level",
     "/api/subagents", "/api/tasks", "/api/microphones", "/api/memory", "/api/history", "/api/logs",
     "/api/tools", "/api/skills", "/api/channels", "/api/file/list", "/api/cron/list",
     "/api/tools/list", "/api/nanobot/tools", "/openapi.json", "/docs",
 }
 POST_ROUTES = {
     "/api/provider/models", "/api/provider/login",
+    "/api/provider/login/answer", "/api/provider/logout",
     "/api/chat", "/api/speak", "/api/sound", "/api/listen", "/api/whisper/test", "/api/voice-chat",
     "/api/settings", "/api/provider/test", "/api/memory", "/api/history", "/api/history/export", "/api/reminders",
     "/api/subagents", "/api/tasks", "/api/tools", "/api/skills", "/api/channels", "/api/open-folder",
@@ -3081,11 +3339,20 @@ class BmoHandler(BaseHTTPRequestHandler):
                 self.send_json({'websocket': f'ws://127.0.0.1:{_chat_socket.port}' if _chat_socket is not None else None})
             elif path == "/api/voices":
                 self.send_json({"voices": list_voice_models(), "selected": load_app_config().get("voice", {}).get("model")})
+            elif path == "/api/provider/login/status":
+                session_id = (query.get("sessionId") or [""])[0]
+                state = _oauth_login_snapshot(session_id)
+                if state is None:
+                    self.send_json({"error": "OAuth login session not found."}, status=404)
+                else:
+                    self.send_json(state)
             elif path == "/api/system":
                 if _chat_busy.is_set():
                     self.send_json({"busy": True})
                 else:
                     self.send_json(system_status())
+            elif path == "/api/microphone/level":
+                self.send_json({"level": _get_microphone_level()})
             elif path == "/api/reminders":
                 self.send_json(reminders_status(due_only=(query.get("due") or ["0"])[0] == "1"))
             elif path == "/api/subagents":
@@ -3228,14 +3495,48 @@ class BmoHandler(BaseHTTPRequestHandler):
                 result = provider_models_payload(cfg, {"provider":[str(payload.get("provider", ""))]}, http_get=httpx.get)
                 self.send_json({"models":[row["id"] for row in result["models"] if row.get("id")]})
             elif path == "/api/provider/login":
-                name = str(payload.get("provider", ""))
+                name = normalize_provider_name(payload.get("provider", ""))
                 if not any(spec.name == name and spec.is_oauth for spec in PROVIDERS):
                     raise ValueError("Este provedor não oferece login OAuth.")
-                args = [sys.executable]
-                if not getattr(sys, "frozen", False):
-                    args.append(str(Path(__file__).resolve()))
-                subprocess.Popen([*args, "--provider-login", name], creationflags=subprocess.CREATE_NEW_CONSOLE)
-                self.send_json({"ok": True, "message": "Conclua a autorização na janela de login do Nanobot."})
+                model = str(payload.get("model") or "").strip()
+                if name == OPENAI_CODEX_PROVIDER:
+                    try:
+                        model = normalize_codex_model(model)
+                    except ValueError as error:
+                        self.send_json({"ok": False, "error": str(error)}, status=400)
+                        return
+                try:
+                    state = _start_oauth_login(name, model)
+                except RuntimeError as error:
+                    self.send_json({"ok": False, "error": str(error)}, status=409)
+                    return
+                self.send_json({"ok": True, **state})
+            elif path == "/api/provider/logout":
+                name = normalize_provider_name(payload.get("provider", ""))
+                if name != OPENAI_CODEX_PROVIDER:
+                    self.send_json(
+                        {"ok": False, "error": "Desconexão disponível apenas para OpenAI Codex."},
+                        status=400,
+                    )
+                    return
+                from nanobot.cli.provider import disconnect_openai_codex
+
+                if not disconnect_openai_codex():
+                    self.send_json(
+                        {"ok": False, "error": "Não foi possível remover a credencial do OpenAI Codex."},
+                        status=500,
+                    )
+                    return
+                nanobot_integration.invalidate_runtime()
+                self.send_json({"ok": True, "settings": current_settings()})
+            elif path == "/api/provider/login/answer":
+                session_id = str(payload.get("sessionId") or "")
+                prompt_id = int(payload.get("promptId") or 0)
+                answer = payload.get("answer")
+                if not isinstance(answer, str) or not _answer_oauth_login(session_id, prompt_id, answer):
+                    self.send_json({"ok": False, "error": "OAuth prompt is no longer active."}, status=409)
+                    return
+                self.send_json({"ok": True})
             elif path == "/api/provider/test":
                 self.send_json(provider_test_result(payload))
             elif path == "/api/sound":

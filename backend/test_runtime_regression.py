@@ -133,6 +133,35 @@ class RuntimeRegression(unittest.TestCase):
             self.assertEqual((backup / 'history/session.json').read_bytes(), original.read_bytes())
             self.assertIsNone(prepare_upgrade_backup(home))
 
+    def test_codex_route_disables_configured_provider_fallbacks(self):
+        from types import SimpleNamespace
+        from backend.nanobot_runtime import _enforce_codex_provider_route
+
+        defaults = SimpleNamespace(
+            provider='openai-codex',
+            model='openai_codex/gpt-5.6-sol',
+            fallback_models=['nvidia/nemotron-3-ultra-550b-a55b:free'],
+            context_window_tokens=32768,
+        )
+        _enforce_codex_provider_route(SimpleNamespace(agents=SimpleNamespace(defaults=defaults)))
+
+        self.assertEqual(defaults.provider, 'openai_codex')
+        self.assertEqual(defaults.model, 'openai-codex/gpt-5.6-sol')
+        self.assertEqual(defaults.fallback_models, [])
+        self.assertEqual(defaults.context_window_tokens, 272000)
+
+    def test_codex_route_rejects_a_model_from_another_provider(self):
+        from types import SimpleNamespace
+        from backend.nanobot_runtime import _enforce_codex_provider_route
+
+        defaults = SimpleNamespace(
+            provider='openai_codex',
+            model='nvidia/nemotron-3-ultra-550b-a55b:free',
+            fallback_models=['openai/gpt-oss-20b:free'],
+        )
+        with self.assertRaisesRegex(ValueError, 'model belongs to another provider'):
+            _enforce_codex_provider_route(SimpleNamespace(agents=SimpleNamespace(defaults=defaults)))
+
 
 if __name__ == '__main__':
     unittest.main()

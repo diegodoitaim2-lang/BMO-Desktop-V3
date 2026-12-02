@@ -91,6 +91,43 @@ class _Paths:
     env: dict[str, str]
 
 
+def _enforce_codex_provider_route(config: Any) -> None:
+    defaults = config.agents.defaults
+    provider = str(defaults.provider or "").strip().lower().replace("-", "_")
+    model = str(defaults.model or "").strip()
+    model_prefix = model.split("/", 1)[0].lower().replace("-", "_") if "/" in model else ""
+    if provider == "openai_codex":
+        if model_prefix == "openai_codex":
+            defaults.model = f"openai-codex/{model.split('/', 1)[1]}"
+        elif "/" not in model and model:
+            defaults.model = f"openai-codex/{model}"
+        elif not model:
+            from nanobot.providers.registry import find_by_name
+
+            spec = find_by_name("openai_codex")
+            if not spec or not spec.builtin_models:
+                raise RuntimeError("OpenAI Codex has no default model configured.")
+            defaults.model = spec.builtin_models[0].id
+        else:
+            raise ValueError("OpenAI Codex is selected, but the model belongs to another provider.")
+        defaults.provider = "openai_codex"
+        defaults.fallback_models = []
+        from nanobot.providers.registry import find_by_name
+
+        spec = find_by_name("openai_codex")
+        model_spec = next(
+            (item for item in spec.builtin_models if item.id == defaults.model),
+            None,
+        ) if spec else None
+        if model_spec and model_spec.context_window:
+            defaults.context_window_tokens = max(
+                defaults.context_window_tokens,
+                model_spec.context_window,
+            )
+    elif model_prefix == "openai_codex":
+        raise ValueError("The OpenAI Codex model and selected provider do not match.")
+
+
 class _BmoSubagentAdapter:
     """Adapta a chamada de subagente do Nanobot para o sistema de subagentes do BMO."""
 
@@ -277,6 +314,7 @@ class NanobotRuntime:
 
             # Carregar config
             config = resolve_config_env_vars(load_config(self.paths.config))
+            _enforce_codex_provider_route(config)
             config.agents.defaults.workspace = str(self.paths.workspace)
             # Legacy BMO configs omitted these flags; omission is not consent.
             raw_config = json.loads(self.paths.config.read_text(encoding="utf-8-sig"))

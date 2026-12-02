@@ -38,10 +38,12 @@ VOICE_FIXES = (
 )
 
 
-def inspect(root):
+def inspect(root, electron_output=None, app_output=None):
+    electron_output = electron_output or root / 'electron-release'
+    app_output = app_output or electron_output / 'win-unpacked'
     version = json.loads((root / 'package.json').read_text(encoding='utf-8'))['version']
-    installer = root / 'electron-release' / f'BMO-v{version}-x64-setup.exe'
-    app = root / 'electron-release/win-unpacked'
+    installer = electron_output / f'BMO-v{version}-x64-setup.exe'
+    app = app_output
     required = {
         installer: {0x14c, 0x8664},  # NSIS may have a 32-bit bootstrap for x64 payloads.
         app / 'BMO.exe': {0x8664},
@@ -50,11 +52,23 @@ def inspect(root):
     rows = []
     for path, allowed in required.items():
         if not path.is_file() or path.stat().st_size < 1024:
-            raise ValueError(f'Arquivo de build ausente ou incompleto: {path.relative_to(root)}')
+            try:
+                display_path = path.relative_to(root)
+            except ValueError:
+                display_path = path
+            raise ValueError(f'Arquivo de build ausente ou incompleto: {display_path}')
         machine = pe_machine(path)
         if machine not in allowed:
-            raise ValueError(f'Arquitetura incorreta: {path.relative_to(root)}: {machine:#x}')
-        rows.append({'path': str(path.relative_to(root)), 'bytes': path.stat().st_size,
+            try:
+                display_path = path.relative_to(root)
+            except ValueError:
+                display_path = path
+            raise ValueError(f'Arquitetura incorreta: {display_path}: {machine:#x}')
+        try:
+            display_path = path.relative_to(root)
+        except ValueError:
+            display_path = path
+        rows.append({'path': str(display_path), 'bytes': path.stat().st_size,
                      'machine': hex(machine), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
     resources = app / 'resources'
     for relative in ('app.asar', 'wakeword.onnx', 'piper/pt_BR-faber-medium.onnx',
@@ -75,10 +89,13 @@ def inspect(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=ROOT)
+    parser.add_argument('--electron-output', type=Path)
+    parser.add_argument('--app-output', type=Path)
     args = parser.parse_args()
+    electron_output = args.electron_output or args.root / 'electron-release'
     output = args.root / 'test-results/recovery/windows-build.json'
     try:
-        result = inspect(args.root)
+        result = inspect(args.root, electron_output, args.app_output)
     except (OSError, ValueError, KeyError, struct.error) as error:
         result = {'passed': False, 'native_execution_verified': False, 'error': str(error)}
     output.parent.mkdir(parents=True, exist_ok=True)

@@ -48,7 +48,17 @@ class _LoginOAuthInteractive(Protocol):
         print_fn: Callable[[str], None],
         prompt_fn: Callable[[str], str],
         proxy: str | None = None,
+        open_browser: bool | None = None,
     ) -> _OAuthToken | None: ...
+
+
+class _LoginHandler(Protocol):
+    def __call__(
+        self,
+        *,
+        print_fn: Callable[[str], None],
+        prompt_fn: Callable[[str], str],
+    ) -> None: ...
 
 
 class _OAuthProviderConfig(Protocol):
@@ -107,6 +117,28 @@ def _resolve_oauth_provider(provider: str) -> ProviderSpec:
         console.print(f"[red]Unknown OAuth provider: {provider}[/red]  Supported: {names}")
         raise typer.Exit(1)
     return spec
+
+
+def login_provider_interactive(
+    provider: str,
+    *,
+    print_fn: Callable[[str], None],
+    prompt_fn: Callable[[str], str],
+    open_browser: bool | None = None,
+) -> None:
+    spec = _resolve_oauth_provider(provider)
+    handler = _LOGIN_HANDLERS.get(spec.name)
+    if not handler:
+        raise RuntimeError(f"Login not implemented for {spec.label}")
+    print_fn(f"{__logo__} OAuth Login - {spec.label}\n")
+    if spec.name == "openai_codex":
+        _login_openai_codex(
+            print_fn=print_fn,
+            prompt_fn=prompt_fn,
+            open_browser=open_browser,
+        )
+    else:
+        handler(print_fn=print_fn, prompt_fn=prompt_fn)
 
 
 def _set_oauth_provider_as_main(
@@ -178,7 +210,7 @@ def provider_login(
         console.print(f"[dim]Using config: {resolved_config_path}[/dim]")
 
     console.print(f"{__logo__} OAuth Login - {spec.label}\n")
-    handler()
+    handler(print_fn=console.print, prompt_fn=typer.prompt)
     if set_main or model:
         _set_oauth_provider_as_main(spec.name, model=model, config_path=config)
 
@@ -210,7 +242,12 @@ def provider_logout(
     handler()
 
 
-def _login_openai_codex() -> None:
+def _login_openai_codex(
+    *,
+    print_fn: Callable[[str], None],
+    prompt_fn: Callable[[str], str],
+    open_browser: bool | None = None,
+) -> None:
     try:
         from nanobot.config.loader import load_config, resolve_config_env_vars
 
@@ -220,26 +257,27 @@ def _login_openai_codex() -> None:
             config = resolve_config_env_vars(load_config())
             proxy = config.network.resolve_proxy(config.providers.openai_codex.use_proxy)
         except ValueError as e:
-            console.print(f"[red]{e}[/red]")
+            print_fn(f"[red]{e}[/red]")
             raise typer.Exit(1) from e
         token = None
         with suppress(Exception):
             token = get_token(proxy=proxy)
         if not (token and token.access):
-            console.print("[cyan]Starting interactive OAuth login...[/cyan]\n")
+            print_fn("[cyan]Starting interactive OAuth login...[/cyan]\n")
             token = login_oauth_interactive(
-                print_fn=lambda s: console.print(s),
-                prompt_fn=lambda s: typer.prompt(s),
+                print_fn=print_fn,
+                prompt_fn=prompt_fn,
                 proxy=proxy,
+                open_browser=open_browser,
             )
         if not (token and token.access):
-            console.print("[red]✗ Authentication failed[/red]")
+            print_fn("[red]✗ Authentication failed[/red]")
             raise typer.Exit(1)
-        console.print(
+        print_fn(
             f"[green]✓ Authenticated with OpenAI Codex[/green]  [dim]{token.account_id}[/dim]"
         )
     except ImportError:
-        console.print(f"[red]{OAUTH_CLI_KIT_MISSING_MESSAGE}[/red]")
+        print_fn(f"[red]{OAUTH_CLI_KIT_MISSING_MESSAGE}[/red]")
         raise typer.Exit(1)
 
 
@@ -254,7 +292,30 @@ def _logout_openai_codex() -> None:
     _delete_oauth_files(storage.get_token_path(), _PROVIDER_DISPLAY["openai_codex"])
 
 
-def _login_xai_grok() -> None:
+def openai_codex_authenticated() -> bool:
+    """Return whether Nanobot can load a Codex access token from its official storage."""
+    get_token, _ = _load_openai_oauth_client()
+    token = get_token()
+    return bool(token and token.access)
+
+
+def disconnect_openai_codex() -> bool:
+    """Log out through Nanobot's provider handler and verify the token was removed."""
+    try:
+        provider_config, storage_factory = _load_openai_oauth_storage()
+    except ImportError as exc:
+        raise RuntimeError(OAUTH_CLI_KIT_MISSING_MESSAGE) from exc
+
+    token_path = storage_factory(token_filename=provider_config.token_filename).get_token_path()
+    _logout_openai_codex()
+    return not token_path.exists()
+
+
+def _login_xai_grok(
+    *,
+    print_fn: Callable[[str], None],
+    prompt_fn: Callable[[str], str],
+) -> None:
     from nanobot.config.loader import load_config, resolve_config_env_vars
     from nanobot.providers.xai_oauth import get_xai_oauth_token, login_xai_oauth
 
@@ -262,28 +323,28 @@ def _login_xai_grok() -> None:
         config = resolve_config_env_vars(load_config())
         proxy = config.network.resolve_proxy(config.providers.xai_grok.use_proxy)
     except ValueError as exc:
-        console.print(f"[red]{exc}[/red]")
+        print_fn(f"[red]{exc}[/red]")
         raise typer.Exit(1) from exc
 
     token = None
     with suppress(Exception):
         token = get_xai_oauth_token(proxy=proxy)
     if not (token and token.access):
-        console.print(
+        print_fn(
             "[cyan]Starting xAI browser sign-in for your X Premium / Grok subscription...[/cyan]\n"
         )
         try:
             token = login_xai_oauth(
-                print_fn=lambda message: console.print(message),
-                prompt_fn=lambda prompt: typer.prompt(prompt),
+                print_fn=print_fn,
+                prompt_fn=prompt_fn,
                 proxy=proxy,
             )
         except Exception as exc:
-            console.print(f"[red]Authentication error: {exc}[/red]")
+            print_fn(f"[red]Authentication error: {exc}[/red]")
             raise typer.Exit(1) from exc
     account = token.account_id or "xAI account"
-    console.print(f"[green]✓ Authenticated with xAI[/green]  [dim]{account}[/dim]")
-    console.print(
+    print_fn(f"[green]✓ Authenticated with xAI[/green]  [dim]{account}[/dim]")
+    print_fn(
         "[dim]Hosted X Search is enabled automatically when the selected model supports it.[/dim]"
     )
 
@@ -336,25 +397,29 @@ def _delete_oauth_files(token_path: Path, provider_label: str) -> None:
         console.print(f"[yellow]! Could not remove {path}: {exc}[/yellow]")
 
 
-def _login_github_copilot() -> None:
+def _login_github_copilot(
+    *,
+    print_fn: Callable[[str], None],
+    prompt_fn: Callable[[str], str],
+) -> None:
     try:
         from nanobot.providers.github_copilot_provider import login_github_copilot
 
-        console.print("[cyan]Starting GitHub Copilot device flow...[/cyan]\n")
+        print_fn("[cyan]Starting GitHub Copilot device flow...[/cyan]\n")
         token = login_github_copilot(
-            print_fn=lambda s: console.print(s),
-            prompt_fn=lambda s: typer.prompt(s),
+            print_fn=print_fn,
+            prompt_fn=prompt_fn,
         )
         account = token.account_id or "GitHub"
-        console.print(
+        print_fn(
             f"[green]✓ Authenticated with GitHub Copilot[/green]  [dim]{account}[/dim]"
         )
     except Exception as e:
-        console.print(f"[red]Authentication error: {e}[/red]")
+        print_fn(f"[red]Authentication error: {e}[/red]")
         raise typer.Exit(1)
 
 
-_LOGIN_HANDLERS: dict[str, Callable[[], None]] = {
+_LOGIN_HANDLERS: dict[str, _LoginHandler] = {
     "openai_codex": _login_openai_codex,
     "xai_grok": _login_xai_grok,
     "github_copilot": _login_github_copilot,

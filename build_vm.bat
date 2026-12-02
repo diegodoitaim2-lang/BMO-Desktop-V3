@@ -2,6 +2,8 @@
 setlocal enabledelayedexpansion
 cd /d "%~dp0" || exit /b 1
 if exist ".venv\Scripts\python.exe" set "PATH=%CD%\.venv\Scripts;%PATH%"
+if not defined BMO_ELECTRON_OUTPUT_DIR set "BMO_ELECTRON_OUTPUT_DIR=%CD%\electron-release"
+if not defined BMO_PYI_WORK_DIR set "BMO_PYI_WORK_DIR=%CD%\build\pyinstaller"
 
 title [BMO] Build para VM
 
@@ -78,8 +80,8 @@ REM Electron hides the console and requires stdout to receive the API token.
 set BMO_PYI_OPTS=!BMO_PYI_OPTS! --onedir --console
 set BMO_PYI_OPTS=!BMO_PYI_OPTS! --name bmo_backend
 set BMO_PYI_OPTS=!BMO_PYI_OPTS! --distpath backend-dist
-set BMO_PYI_OPTS=!BMO_PYI_OPTS! --workpath build\pyinstaller
-set BMO_PYI_OPTS=!BMO_PYI_OPTS! --specpath build\pyinstaller
+set BMO_PYI_OPTS=!BMO_PYI_OPTS! --workpath "%BMO_PYI_WORK_DIR%"
+set BMO_PYI_OPTS=!BMO_PYI_OPTS! --specpath "%BMO_PYI_WORK_DIR%"
 set BMO_PYI_OPTS=!BMO_PYI_OPTS! --collect-data nanobot
 set BMO_PYI_OPTS=!BMO_PYI_OPTS! --collect-submodules nanobot
 set BMO_PYI_OPTS=!BMO_PYI_OPTS! --collect-all sounddevice
@@ -172,16 +174,23 @@ REM 5. Build do instalador Electron
 REM ==============================================
 echo [5/6] Compilando instalador Electron...
 set CSC_IDENTITY_AUTO_DISCOVERY=false
+echo PyInstaller work dir: %BMO_PYI_WORK_DIR%
+echo Electron output dir: %BMO_ELECTRON_OUTPUT_DIR%
 
 REM Remove only generated setup artifacts so an old installer cannot pass validation.
-if exist "electron-release\BMO-v*-x64-setup.exe" del /q "electron-release\BMO-v*-x64-setup.exe"
-if exist "electron-release\BMO-v*-x64-setup.exe" (
+if exist "%BMO_ELECTRON_OUTPUT_DIR%\BMO-v*-x64-setup.exe" del /q "%BMO_ELECTRON_OUTPUT_DIR%\BMO-v*-x64-setup.exe"
+if exist "%BMO_ELECTRON_OUTPUT_DIR%\BMO-v*-x64-setup.exe" (
     echo ERRO: Nao foi possivel remover instalador anterior.
     exit /b 1
 )
-call node_modules\.bin\electron-builder.cmd --win nsis --x64 --publish never
+call node_modules\.bin\electron-builder.cmd --win nsis --x64 --publish never --config.directories.output="%BMO_ELECTRON_OUTPUT_DIR%"
 if errorlevel 1 (
     echo ERRO: electron-builder falhou
+    exit /b 1
+)
+node tools\test-renderer-smoke.cjs "%BMO_ELECTRON_OUTPUT_DIR%\win-unpacked\BMO.exe"
+if errorlevel 1 (
+    echo ERRO: O teste visual do renderer empacotado falhou
     exit /b 1
 )
 echo OK
@@ -192,12 +201,12 @@ REM 6. Verificar resultado final
 REM ==============================================
 echo [6/6] Verificando resultado final...
 
-python tools\check_windows_build.py
+python tools\check_windows_build.py --electron-output "%BMO_ELECTRON_OUTPUT_DIR%"
 if errorlevel 1 (
     echo ERRO: Validacao dos artefatos falhou.
     exit /b 1
 )
-echo Build gerado e estrutura verificada. Execucao nativa e audio ainda exigem testes.
+echo Build gerado, renderer empacotado verificado e estrutura validada. Audio ainda exige teste nativo.
 echo Consulte test-results\recovery\windows-build.json e CONTINUAR_NO_WINDOWS.md.
 endlocal
 exit /b 0

@@ -12,11 +12,13 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "electron": "electron .",
+    "test:renderer": "node tools/test-renderer-smoke.cjs",
     "electron:build": "build_vm.bat"
   },
   "dependencies": {
     "framer-motion": "^12.40.0",
     "lucide-react": "^1.16.0",
+    "minimatch": "^11.0.10",
     "react": "^19.2.6",
     "react-dom": "^19.2.6"
   },
@@ -36,9 +38,16 @@
     "typescript-eslint": "^8.59.2",
     "vite": "^8.0.12"
   },
+  "overrides": {
+    "@electron/universal": "3.0.6",
+    "app-builder-lib": {
+      "minimatch": "$minimatch"
+    }
+  },
   "build": {
     "appId": "com.bmo.desktop",
     "productName": "BMO",
+    "publish": null,
     "directories": {
       "output": "electron-release"
     },

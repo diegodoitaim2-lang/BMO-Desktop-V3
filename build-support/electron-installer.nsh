@@ -6,6 +6,5 @@
 !macroend
 
 !macro customUnInstall
-  DetailPrint "Removing BMO user data..."
-  RMDir /r "$LOCALAPPDATA\BMO"
+  DetailPrint "Preserving BMO user data."
 !macroend

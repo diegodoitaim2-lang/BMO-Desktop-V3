@@ -793,6 +793,40 @@ h1 {
   border: 1px solid rgba(255, 99, 99, 0.22);
 }
 
+.oauth-login-panel {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid rgba(57, 217, 138, 0.24);
+  border-radius: 14px;
+  background: rgba(3, 18, 17, 0.55);
+}
+
+.oauth-login-panel pre {
+  max-height: 180px;
+  overflow: auto;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary, #b9d8c8);
+}
+
+.oauth-login-panel p {
+  margin: 0;
+  color: #ff9a9a;
+}
+
+.oauth-login-prompt {
+  display: grid;
+  gap: 10px;
+}
+
+.oauth-login-prompt label {
+  display: grid;
+  gap: 8px;
+}
+
 .log-box {
   max-height: 260px;
   overflow: auto;
@@ -1154,6 +1188,22 @@ h1 {
 .composer .active-tool {
   background: rgba(57, 217, 138, 0.14);
   color: #ffffff;
+}
+
+.microphone-level {
+  width: 42px;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent, #39d98a) 18%, transparent);
+}
+
+.microphone-level span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent, #39d98a);
+  transition: width 100ms linear;
 }
 
 .composer button:active,
